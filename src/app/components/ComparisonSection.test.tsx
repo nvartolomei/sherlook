@@ -464,7 +464,7 @@ describe('the file list', () => {
     const markup = list([rowOf('identical', 'same/one.ts'), rowOf('identical', 'same/two.ts')])
     expect(markup).toContain('aria-expanded="false">2 files unchanged</button>')
     const fold = foldOf(markup)
-    for (const path of ['same/one.ts', 'same/two.ts']) expect(fold).toContain(`<span class="file-path">${path}</span>`)
+    for (const path of ['same/one.ts', 'same/two.ts']) expect(fold).toMatch(new RegExp(`<a class="file-path[^"]*"[^>]*>${path}</a>`))
     expect(occurrences(fold, '<article class="file-row" data-status="identical"><header')).toBe(2)
     expect(occurrences(fold, '</header></article>')).toBe(2)
     expect(markup).not.toContain('hunk')

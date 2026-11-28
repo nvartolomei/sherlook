@@ -268,7 +268,7 @@ function ListRow(props: {
   const drawnRow = (): ReactNode => {
     switch (drawing.kind) {
       case 'unloaded':
-        return <UnloadedRow key={view} planned={planned} state={props.unloaded} control={control} />
+        return <UnloadedRow key={view} pr={pr} planned={planned} state={props.unloaded} control={control} />
       case 'row':
         return (
           <FileRow
@@ -290,7 +290,7 @@ function ListRow(props: {
       case 'note': {
         const { found } = drawing
         return (
-          <RowNote key={view} path={planned.path} control={control}>
+          <RowNote key={view} pr={pr} path={planned.path} control={control}>
             {found.kind === 'absent' ? (
               <p className="dim">{notInViewText(view, rowViews.sides)}</p>
             ) : (
@@ -429,7 +429,7 @@ export const FileList = memo(function FileList(props: FileListProps): ReactNode 
         </div>
       )}
       {pick !== null && (pick.kind === 'waiting' || pick.kind === 'unknown') ? (
-        <RowNote path={pathOf(picked ?? {})} control={<RowSwitch shown={rowViews.view} waiting={null} available={[]} words={rowViews.sides} onFlip={ignore} />}>
+        <RowNote pr={pr} path={pathOf(picked ?? {})} control={<RowSwitch shown={rowViews.view} waiting={null} available={[]} words={rowViews.sides} onFlip={ignore} />}>
           <WaitingLine
             view={pick.kind === 'waiting' ? pick.view : rowViews.view}
             other={pick.kind === 'waiting' ? rowViews.views[pick.view] : null}

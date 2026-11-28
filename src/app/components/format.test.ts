@@ -12,6 +12,7 @@ import {
   isoTime,
   octalMode,
   ownDiff,
+  pullFileUrl,
   pullUrl,
   roleLabel,
   splitEnding,
@@ -153,6 +154,16 @@ describe('links', () => {
       check(fileUrl(repo, as, 'f.txt'), 'https://github.com/example/repo/blob/')
       check(fileUrl(repo, sha('a'), text), `https://github.com/example/repo/blob/${sha('a')}/`)
     }
+  })
+
+  it("names a file's place in the pull request's diff as GitHub does: diff- and the SHA-256 of its path; any path stays in the anchor", async () => {
+    const pr = { repo, number: 7 }
+    // The standard SHA-256 test value of "abc".
+    expect(await pullFileUrl(pr, 'abc')).toBe(
+      'https://github.com/example/repo/pull/7/changes#diff-ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+    )
+    for (const path of HOSTILE) expect(await pullFileUrl(pr, path)).toMatch(/^https:\/\/github\.com\/example\/repo\/pull\/7\/changes#diff-[0-9a-f]{64}$/)
+    expect(await pullFileUrl({ repo, number: 0 }, 'abc')).toBeNull()
   })
 
   it('refuses parts that fail their check instead of building something close', () => {

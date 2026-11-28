@@ -269,6 +269,19 @@ export function pullUrl(pr: PullRef): string | null {
   return `${GITHUB}${path}/pull/${pr.number}`
 }
 
+/// One file in the pull request's latest diff on GitHub, the place to
+/// comment on it. GitHub names a file's place in that diff `diff-` and the
+/// SHA-256 of its path, in hex. Null where `pullUrl` is; rejects where the
+/// browser has no `crypto.subtle` (a page not served over https or from
+/// localhost).
+export async function pullFileUrl(pr: PullRef, path: string): Promise<string | null> {
+  const page = pullUrl(pr)
+  if (page === null) return null
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(path)))
+  const hex = Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('')
+  return `${page}/changes#diff-${hex}`
+}
+
 /// https://github.com/<owner>/<name>/commit/<sha>
 export function commitUrl(repo: RepoRef, sha: CommitSha): string | null {
   const path = repoPath(repo)

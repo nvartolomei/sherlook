@@ -369,6 +369,9 @@ export function methodText(branch: string | null): readonly (string | { readonly
   return [`${made} Changes that reached `, { branch }, ' in between are left out.']
 }
 
+/// On a file's path, which links to the file in the pull request on GitHub.
+export const COMMENT_ON_GITHUB = 'Open this file in the pull request on GitHub, at its latest push, to comment on it'
+
 /// Explains the branch name in `methodText`, to a reader who points at it.
 export const BRANCH_MEANS = 'the branch this pull request merges into'
 

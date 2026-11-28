@@ -746,6 +746,17 @@ button {
   overflow-wrap: anywhere;
 }
 
+/* A path that links to the file on GitHub: drawn as the path, until pointed at. */
+.file-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.file-link:hover,
+.file-link:focus-visible {
+  text-decoration: underline;
+}
+
 .status-tag {
   font-size: var(--font-sm);
   white-space: nowrap;

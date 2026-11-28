@@ -684,7 +684,7 @@ function pressLine(page: Page, index: number): void {
 /// as the sign, the line's number in its own column and the text.
 function drawnLines(markup: string): string[] {
   return markup.split('<article class="file-row"').slice(1).flatMap((file) => {
-    const path = /<span class="file-path">([^<]*)<\/span>/.exec(file)?.[1] ?? ''
+    const path = /<a class="file-path[^"]*"[^>]*>([^<]*)<\/a>/.exec(file)?.[1] ?? ''
     const changed = file.matchAll(
       /<div class="hunk-line line-(?:added|removed)"><span class="line-num">(\d*)<\/span><span class="line-num">(\d*)<\/span><span class="line-sign">(.)<\/span><span class="line-code">([^<]*)<\/span>/g,
     )
@@ -975,7 +975,7 @@ function articlesOf(markup: string): string[] {
   return [...markup.matchAll(/<article class="file-row[^"]*" data-status="[^"]*">[\s\S]*?<\/article>/g)].map(([article]) => article)
 }
 
-const pathOfArticle = (article: string) => /<span class="file-path">([^<]*)<\/span>/.exec(article)?.[1]
+const pathOfArticle = (article: string) => /<a class="file-path[^"]*"[^>]*>([^<]*)<\/a>/.exec(article)?.[1]
 
 describe('one file in three views', () => {
   const pair = link({ commit: V2, base: V1 })

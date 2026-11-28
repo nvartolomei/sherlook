@@ -1,16 +1,17 @@
-import { memo, useCallback, useLayoutEffect, useRef } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { ObjectId, PlannedRow, Row, RowLabel } from '../../core/types.ts'
 import type { PullRef } from '../../github/types.ts'
 import type { FullRowView, ViewName } from '../types.ts'
 import { ConflictPanel } from './ConflictPanel.tsx'
-import { unreachable } from './format.ts'
+import { pullFileUrl, pullUrl, unreachable } from './format.ts'
 import type { Words } from './format.ts'
 import { Hunks } from './Hunks.tsx'
 import type { Four, Opening } from './Hunks.tsx'
 import { CLOSED, isSideLabel } from './rows.ts'
 import type { DiffPart, Opened } from './rows.ts'
 import {
+  COMMENT_ON_GITHUB,
   LOAD_ANYWAY,
   conflictRowDelta,
   conflictRowSame,
@@ -196,6 +197,35 @@ function rowBody({ pr, four, row, words, onLoadLarge, opening }: FileRowProps): 
   }
 }
 
+/// A file's path in its header, as a link to the file in the pull request
+/// on GitHub, to comment on it there. `at` is the path GitHub shows the file
+/// at: its path in the new head where it has one. Until the file's place in
+/// GitHub's diff is worked out, and where it cannot be, the link opens the
+/// pull request's files.
+function FilePath({ pr, path, at }: { pr: PullRef; path: string; at: string }): ReactNode {
+  const [place, setPlace] = useState<{ readonly at: string; readonly url: string } | null>(null)
+  useEffect(() => {
+    let current = true
+    pullFileUrl(pr, at).then(
+      (url) => {
+        if (current && url !== null) setPlace({ at, url })
+      },
+      () => {},
+    )
+    return () => {
+      current = false
+    }
+  }, [pr, at])
+  const page = pullUrl(pr)
+  if (page === null) return <span className="file-path">{path}</span>
+  const url = place?.at === at ? place.url : `${page}/changes`
+  return (
+    <a className="file-path file-link" href={url} target="_blank" rel="noreferrer" title={COMMENT_ON_GITHUB}>
+      {path}
+    </a>
+  )
+}
+
 export const FileRow = memo(function FileRow(props: FileRowProps): ReactNode {
   const { row, words, opening } = props
   // Hunks are drawn again only when what they show changes, not on every new closure.
@@ -204,7 +234,7 @@ export const FileRow = memo(function FileRow(props: FileRowProps): ReactNode {
   return (
     <article className="file-row" data-status={row.status}>
       <RowHead control={props.control}>
-        <span className="file-path">{row.path}</span>
+        <FilePath pr={props.pr} path={row.path} at={row.paths.new ?? row.paths.upstream ?? row.path} />
         {rowCounts(row)}
         {tag === null ? null : <span className={`status-tag status-${row.status}`}>{tag}</span>}
         {row.labels
@@ -223,16 +253,17 @@ export const FileRow = memo(function FileRow(props: FileRowProps): ReactNode {
 /// A planned row whose result is not there: still loading, or not loaded
 /// because the comparison stopped. It is never drawn as an empty diff.
 export interface UnloadedRowProps {
+  readonly pr: PullRef
   readonly planned: PlannedRow
   readonly state: 'loading' | 'failed'
   readonly control: ReactNode
 }
 
-export const UnloadedRow = memo(function UnloadedRow({ planned, state, control }: UnloadedRowProps): ReactNode {
+export const UnloadedRow = memo(function UnloadedRow({ pr, planned, state, control }: UnloadedRowProps): ReactNode {
   return (
     <article className="file-row file-row-unloaded" data-status={state === 'loading' ? 'loading' : 'not-loaded'}>
       <RowHead control={control}>
-        <span className="file-path">{planned.path}</span>
+        <FilePath pr={pr} path={planned.path} at={planned.paths.new ?? planned.paths.upstream ?? planned.path} />
         <span className="status-tag status-unloaded">{unloadedRowText(state)}</span>
       </RowHead>
     </article>
@@ -243,17 +274,18 @@ export const UnloadedRow = memo(function UnloadedRow({ planned, state, control }
 /// under the header that says why (the view has no row for it, or its
 /// comparison is not there).
 export interface RowNoteProps {
+  readonly pr: PullRef
   readonly path: string
   readonly control: ReactNode
   /// The line under the header.
   readonly children: ReactNode
 }
 
-export const RowNote = memo(function RowNote({ path, control, children }: RowNoteProps): ReactNode {
+export const RowNote = memo(function RowNote({ pr, path, control, children }: RowNoteProps): ReactNode {
   return (
     <article className="file-row" data-status="none">
       <RowHead control={control}>
-        <span className="file-path">{path}</span>
+        <FilePath pr={pr} path={path} at={path} />
       </RowHead>
       <div className="row-note">{children}</div>
     </article>

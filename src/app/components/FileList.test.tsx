@@ -46,6 +46,12 @@ const noop = (): void => {}
 const SPINNER = 'class="spinner"'
 
 /// A changed row whose one line reads `text`, so the markup says which view's row is drawn.
+
+/// `text` as a regular expression that matches it and nothing else.
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
 function changedAt(path: string, text: string): Row {
   return { ...rowOf('changed', path), status: 'changed', delta: linesDelta([context('keep\n', 1, 1), removed('was\n', 2), added(`${text}\n`, 2)]) }
 }
@@ -142,7 +148,7 @@ function articles(markup: string): string[] {
 
 /// The row whose header prints `path`.
 function articleOf(markup: string, path: string): string {
-  const found = articles(markup).filter((article) => article.includes(`<span class="file-path">${path}</span>`))
+  const found = articles(markup).filter((article) => new RegExp(`<a class="file-path[^"]*"[^>]*>${escapeRegExp(path)}</a>`).test(article))
   expect(found, path).toHaveLength(1)
   return found[0]
 }
