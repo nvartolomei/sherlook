@@ -10,7 +10,10 @@
   --color-hunk: #8250df;
   --bg-add: #e6ffec;
   --bg-del: #ffebe9;
+  --color-conflict: #9a6700;
+  --bg-conflict: #fff8c5;
   --font-sm: 12px;
+  --page-pad: 24px;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -26,6 +29,8 @@
     --color-hunk: #bc8cff;
     --bg-add: #1b2e1f;
     --bg-del: #2d1619;
+    --color-conflict: #d29922;
+    --bg-conflict: #2b2410;
   }
 
   .logo {
@@ -39,8 +44,12 @@
   padding: 0;
 }
 
+/* The colours are the root's own: the body is a size container, and a
+   contained body does not hand its background to the canvas. */
 html {
   overflow-x: auto;
+  color: var(--text);
+  background: var(--bg);
 }
 
 body {
@@ -54,15 +63,16 @@ body {
     monospace;
   font-size: 14px;
   line-height: 1.4;
-  padding: 24px;
-  max-width: 720px;
-  margin: 0 auto;
-  color: var(--text);
-  background: var(--bg);
+  padding: var(--page-pad);
+  /* 100cqw below the body is the page's width between its paddings. Unlike the
+     viewport's width it leaves out a scrollbar that takes room. */
+  container-type: inline-size;
 }
 
 .app {
-  min-height: calc(100vh - 48px);
+  max-width: 720px;
+  margin: 0 auto;
+  min-height: calc(100vh - 2 * var(--page-pad));
   display: flex;
   flex-direction: column;
 }
@@ -138,11 +148,8 @@ button {
 }
 
 @media (max-width: 600px) {
-  body {
-    padding: 12px;
-  }
-  .diff {
-    font-size: 12px;
+  :root {
+    --page-pad: 12px;
   }
   .pr-input-row {
     flex-direction: column;
@@ -161,8 +168,9 @@ button {
   margin-top: 4px;
 }
 
-.legend > span:not(:last-child) {
-  margin-right: 2em;
+.helper code {
+  font-family: inherit;
+  color: var(--text);
 }
 
 .error {
@@ -197,8 +205,14 @@ button {
   vertical-align: top;
 }
 
-.nowrap-parts > span {
+.nowrap-parts > span,
+.timeline time,
+.timeline .actor {
   white-space: nowrap;
+}
+
+.timeline td:last-child {
+  width: 100%;
 }
 
 .timeline .commit {
@@ -217,19 +231,285 @@ button {
   background: var(--bg-hover);
 }
 
-.timeline .selected td {
+.timeline .selected td,
+.timeline .selected-old td {
   background: var(--bg-hover);
 }
 
-.diff-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+.timeline .selected .label {
+  color: var(--text);
+  font-weight: bold;
 }
 
-.base-selector {
-  font-size: 14px;
+.timeline .disabled td {
+  color: var(--text-dim);
+}
+
+.timeline .disabled .commit {
   font-weight: normal;
+}
+
+.timeline .separator td {
+  color: var(--text-dim);
+  font-size: var(--font-sm);
+  border-top: 1px dashed var(--border);
+  border-bottom: 1px dashed var(--border);
+}
+
+.row-button {
+  font: inherit;
+  color: inherit;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.pull-title {
+  margin-bottom: 4px;
+  overflow-wrap: anywhere;
+}
+
+.pull-title a {
+  color: inherit;
+}
+
+.note {
+  font-size: var(--font-sm);
+  margin-top: 4px;
+}
+
+.recent {
+  display: table;
+  user-select: auto;
+}
+
+.recent-head,
+.recent-row {
+  display: table-row;
+}
+
+.recent-head > span,
+.recent-row > span {
+  display: table-cell;
+  padding: 2px 12px 2px 0;
+  vertical-align: top;
+}
+
+.recent-head > span {
+  color: var(--text-dim);
+  border-bottom: 1px solid var(--border);
+}
+
+.recent-row {
+  color: inherit;
+  text-decoration: none;
+}
+
+.recent-row:hover > span {
+  background: var(--bg-hover);
+}
+
+@media (max-width: 600px) {
+  .timeline {
+    font-size: 12px;
+  }
+  .timeline th,
+  .timeline td,
+  .recent-head > span,
+  .recent-row > span {
+    padding-right: 8px;
+  }
+  .timeline time,
+  .timeline .actor {
+    white-space: normal;
+  }
+  .timeline .actor {
+    overflow-wrap: anywhere;
+  }
+}
+
+.spinner {
+  display: inline-block;
+  width: 0.8em;
+  height: 0.8em;
+  margin-right: 0.3em;
+  vertical-align: -0.05em;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation-duration: 4s;
+  }
+}
+
+.progress {
+  height: 3px;
+  margin-top: 4px;
+  background: var(--border);
+}
+
+.progress-done {
+  height: 100%;
+  background: var(--text-dim);
+  transition: width 0.2s linear;
+}
+
+.commit-list,
+.files {
+  margin-top: 20px;
+}
+
+/* The last section is never shorter than the screen: when its content
+   gets shorter under the pointer (another commit, another push), the page
+   does not jump. */
+.files {
+  min-height: 100vh;
+}
+
+.versions {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: 4px 10px;
+  margin-bottom: 8px;
+}
+
+.version-line {
+  display: contents;
+}
+
+.version-name {
+  font-weight: bold;
+}
+
+.old-select {
+  font-size: var(--font-sm);
+  padding: 1px 4px;
+  max-width: 100%;
+}
+
+.version-head,
+.version-facts {
+  font-size: var(--font-sm);
+}
+
+.version-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 10px;
+}
+
+.version-tip summary {
+  cursor: pointer;
+  width: fit-content;
+}
+
+.version-tip[open] {
+  flex-basis: 100%;
+}
+
+.version-facts .failure {
+  margin: 0;
+}
+
+/* Under each section's title: what the section holds. */
+.section-note {
+  margin-bottom: 8px;
+  font-size: var(--font-sm);
+  color: var(--text-dim);
+}
+
+.section-note .focus-title {
+  color: var(--text);
+}
+
+.failure {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin: 4px 0;
+}
+
+.result-state,
+.files-summary {
+  margin-bottom: 12px;
+}
+
+.files-counts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+}
+
+.files-count {
+  font-weight: bold;
+  white-space: pre;
+}
+
+.files-count[data-status='conflict'] {
+  color: var(--color-conflict);
+}
+
+.files-count[data-status='not-compared'] {
+  color: var(--color-del);
+}
+
+.files-lines {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+}
+
+.files-lines .file-stat {
+  font-size: inherit;
+}
+
+.files-lines .dim {
+  font-size: var(--font-sm);
+}
+
+@keyframes pulse {
+  0%,
+  100% {
+    opacity: 0.5;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.result-renames {
+  margin-top: 4px;
+  font-size: var(--font-sm);
+  color: var(--color-conflict);
+}
+
+.result-verdict {
+  margin-top: 4px;
+}
+
+/* Green is for a comparison in which every file was compared and none differs. */
+.result-verdict[data-verdict='equal'] {
+  color: var(--color-add);
+}
+
+.conflicts-mean {
+  margin-top: 4px;
+  font-size: var(--font-sm);
 }
 
 .file-picker {
@@ -237,30 +517,44 @@ button {
   flex-wrap: wrap;
   gap: 4px;
   margin-bottom: 8px;
-  overflow-x: auto;
 }
 
 .file-entry {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  max-width: 100%;
   padding: 2px 8px;
   cursor: pointer;
   border: 1px solid var(--border);
+  background: transparent;
+  font-family: inherit;
   font-size: var(--font-sm);
   color: var(--text-dim);
+  text-align: left;
 }
 
-.file-entry:hover {
+.file-entry-path {
+  overflow-wrap: anywhere;
+}
+
+.file-entry:hover,
+.file-entry.file-selected {
   background: var(--bg-hover);
   border-color: var(--text-dim);
 }
 
 .file-entry.file-selected {
-  background: var(--bg-hover);
-  border-color: var(--text-dim);
   color: var(--text);
 }
 
 .file-stat {
   font-size: var(--font-sm);
+  white-space: nowrap;
+}
+
+.line-counts {
+  white-space: nowrap;
 }
 
 .file-stat-add {
@@ -269,71 +563,623 @@ button {
 
 .file-stat-del {
   color: var(--color-del);
-  margin-left: 2px;
 }
 
-.diff {
-  overflow-x: auto;
+.picker-flag {
+  color: var(--color-conflict);
+}
+
+/* A row is as wide as the page, up to 1200px, and centred on it. */
+.file-row {
+  --row-width: min(100cqw + 2 * var(--page-pad), 1200px);
   border: 1px solid var(--border);
-  width: min(100vw, 1200px);
-  margin-left: calc(50% - min(50vw, 600px));
-  margin-right: calc(50% - min(50vw, 600px));
+  width: var(--row-width);
+  margin-left: calc(50% - var(--row-width) / 2);
+  margin-right: calc(50% - var(--row-width) / 2);
   margin-bottom: 12px;
 }
 
-.diff-file-header {
-  padding: 8px 24px;
-  font-weight: bold;
-  color: var(--text-dim);
+/* The row's switch has a column of its own, so a header line is as tall
+   with it as without; on a phone it stands under the path, always. The
+   line stays at the top of the screen until its row scrolls past; no
+   ancestor of a row may clip overflow, or it would scroll away. */
+.file-row-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 4px 10px;
+  padding: 8px 12px;
   border-bottom: 1px solid var(--border);
-  margin-bottom: 4px;
 }
 
-.diff-inner {
-  display: inline-block;
-  min-width: 100%;
-  padding-top: 8px;
+.file-row-head:last-child {
+  border-bottom: 0;
 }
 
-.diff-line-row {
-  height: 1.40em;
-  line-height: 1.40em;
-    padding: 0 24px;
+.file-row-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+/* The title line's choice for one file: no borders, smaller, dim. Only
+   the view shown is in the text colour. */
+.row-switch {
+  display: inline-flex;
+  white-space: nowrap;
+}
+
+.row-choice {
+  padding: 0 3px;
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.row-choice:hover:enabled,
+.row-choice[aria-pressed='true'] {
+  color: var(--text);
+}
+
+/* The view a row waits for pulses; a mark beside its word would move the buttons. */
+.row-choice[aria-busy='true'] {
+  color: var(--text);
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+.row-choice:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+@media (max-width: 600px) {
+  .file-row-head {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .row-switch {
+    margin-left: -3px;
+  }
+}
+
+.row-note > p {
+  padding: 6px 12px;
+  font-size: var(--font-sm);
+}
+
+.row-failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+
+/* The unchanged files stack with their borders joined: header lines
+   only, they read as one list. */
+.unchanged-rows {
+  margin: 8px 0 12px;
+  color: var(--text);
+}
+
+.unchanged-rows .file-row {
+  margin-bottom: -1px;
+}
+
+.file-path {
+  font-weight: bold;
+  overflow-wrap: anywhere;
+}
+
+.status-tag {
+  font-size: var(--font-sm);
+  white-space: nowrap;
+  color: var(--text-dim);
+}
+
+.status-conflict {
+  color: var(--color-conflict);
+}
+
+.status-not-compared {
+  color: var(--color-del);
+}
+
+.file-row[data-status='loading'] .status-tag {
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+.row-label {
+  font-size: var(--font-sm);
+  padding: 0 6px;
+  background: var(--bg-hover);
+  overflow-wrap: anywhere;
+}
+
+.row-part-title,
+.conflict-part-title {
+  font-size: var(--font-sm);
+  font-weight: normal;
+  color: var(--text-dim);
+  padding: 8px 12px 2px;
+}
+
+.not-compared-reason {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  padding: 8px 12px;
+  color: var(--color-del);
+}
+
+.delta-note {
+  padding: 6px 12px;
+  overflow-wrap: anywhere;
+}
+
+.unchanged-files {
+  color: var(--text-dim);
+}
+
+.unchanged-files[open] {
+  flex-basis: 100%;
+}
+
+.unchanged-files summary {
+  cursor: pointer;
+  width: fit-content;
+}
+
+
+.hunks {
+  font-size: 13px;
+}
+
+.hunks-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 16px;
+  padding: 4px 12px;
+  font-size: var(--font-sm);
+  color: var(--text-dim);
+}
+
+.hunks-commit {
+  white-space: nowrap;
+}
+
+.long-toggle,
+.conflict-lines,
+.conflict-more,
+.load-anyway,
+.failure-retry,
+.all-commits,
+.check-commits {
+  font-size: var(--font-sm);
+  padding: 1px 8px;
+}
+
+.hunks-lines {
+  display: grid;
+  grid-template-columns: minmax(100%, max-content);
+  overflow-x: auto;
+  padding-bottom: 4px;
+  tab-size: 4;
+}
+
+.hunk-gap {
+  padding: 0 12px;
+  color: var(--color-hunk);
+  user-select: none;
+}
+
+/* A control that opens lines, drawn as the gap mark it stands for: one line, no box. */
+.fold-open {
+  display: block;
+  width: 100%;
+  font: inherit;
+  text-align: left;
+  white-space: pre;
+  border: 0;
+  background: none;
+}
+
+.fold-open:hover,
+.fold-open:focus-visible {
+  background: var(--bg-hover);
+  text-decoration: underline;
+}
+
+.fold-open[aria-busy] {
+  cursor: progress;
+}
+
+/* At an end of a diff: how many lines are left out, then the controls that show them. */
+.fold-end {
+  white-space: pre-wrap;
+}
+
+.fold-step {
+  font: inherit;
+  color: inherit;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.fold-step:hover,
+.fold-step:focus-visible {
+  text-decoration: underline;
+}
+
+.fold-end[aria-busy] .fold-step {
+  cursor: progress;
+}
+
+.long-fold {
+  white-space: nowrap;
+}
+
+.hunk-line {
+  min-height: 1.4em;
+  line-height: 1.4em;
+  padding: 0 12px;
   white-space: pre;
 }
 
-.diff-add {
+.line-num,
+.line-num-mark,
+.line-conflict-mark,
+.line-sign {
+  display: inline-block;
+  user-select: none;
+}
+
+.line-num {
+  width: var(--line-num-width, 4ch);
+  margin-right: 1ch;
+  text-align: right;
+  color: var(--text-dim);
+}
+
+.line-num-mark {
+  width: 8ch;
+  margin: 0 1ch 0 -0.5ch;
+  font-size: 0.75em;
+  font-weight: bold;
+  color: var(--color-hunk);
+}
+
+.hunks-legend .line-num-mark {
+  width: auto;
+  margin: 0;
+}
+
+.line-conflict-mark {
+  width: 3ch;
+  font-weight: bold;
+  color: var(--color-conflict);
+}
+
+.line-sign {
+  width: 2ch;
+}
+
+.line-added {
   background: var(--bg-add);
   color: var(--color-add);
 }
 
-.diff-del {
+.line-removed {
   background: var(--bg-del);
   color: var(--color-del);
 }
 
-.diff-hunk {
-  color: var(--color-hunk);
+.line-upstream {
+  background: color-mix(in srgb, var(--bg-add) 40%, transparent);
 }
 
-.diff-file {
-  font-weight: bold;
+.line-upstream .line-sign,
+.line-upstream .line-code,
+.legend-sample {
+  opacity: 0.55;
+}
+
+.legend-sample {
+  display: inline-block;
+  padding: 0 4px;
+}
+
+.line-conflict {
+  box-shadow: inset 3px 0 0 var(--color-conflict);
+}
+
+.line-ending {
+  margin-left: 1ch;
+  padding: 0 4px;
+  border: 1px solid currentColor;
+  font-size: 0.8em;
+  opacity: 0.8;
+  user-select: none;
+}
+
+.conflict-panel {
+  margin: 8px 0;
+  border-left: 3px solid var(--color-conflict);
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 8px;
+}
+
+.conflict-title {
+  padding: 6px 12px;
+  font-size: 14px;
+  background: var(--bg-conflict);
+}
+
+.conflict-name {
+  color: var(--color-conflict);
+}
+
+.conflict-resolution,
+.conflict-part-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 16px;
+}
+
+.conflict-resolution {
+  padding: 6px 12px 0;
+}
+
+.conflict-part-head {
+  padding: 8px 12px 2px;
+}
+
+.conflict-part-head .conflict-part-title {
+  padding: 0;
+}
+
+.conflict-sides {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.conflict-side + .conflict-side {
+  border-left: 1px solid var(--border);
+}
+
+.conflict-more {
+  margin: 8px 12px 0;
+}
+
+.commit-table-wrapper {
+  overflow-x: auto;
+}
+
+.commit-table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: var(--font-sm);
+  /* The width of the two SHA columns: what stands under a subject starts here. */
+  --commit-indent: calc(2 * (7ch + 12px));
+}
+
+.commit-table th {
+  text-align: left;
+  font-weight: normal;
+  color: var(--text-dim);
+  padding: 2px 12px 2px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.commit-table td {
+  padding: 2px 12px 2px 0;
+  vertical-align: top;
+}
+
+.commit-sha,
+.commit-note {
+  white-space: nowrap;
+}
+
+.commit-note {
   color: var(--text-dim);
 }
 
-@keyframes pulse {
-  0%,
-  100% {
-    opacity: 0.3;
+.commit-row[data-kind='added'] .commit-note {
+  color: var(--color-add);
+}
+
+.commit-row[data-kind='dropped'] .commit-note {
+  color: var(--color-del);
+}
+
+.commit-head,
+.files-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 10px;
+  margin-bottom: 8px;
+}
+
+.commit-head + .section-note,
+.files-head + .section-note {
+  margin-top: -4px;
+}
+
+.commit-head h2,
+.files-head h2 {
+  margin-bottom: 0;
+}
+
+/* Three readings of the same files, drawn like the file picker: the one
+   shown is the picked entry. The buttons share their inner borders. */
+.view-switch {
+  display: inline-flex;
+}
+
+.view-choice {
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+  background: transparent;
+  font-family: inherit;
+  font-size: var(--font-sm);
+  color: var(--text-dim);
+}
+
+.view-choice + .view-choice {
+  margin-left: -1px;
+}
+
+.view-choice:hover:enabled,
+.view-choice[aria-pressed='true'] {
+  position: relative;
+  background: var(--bg-hover);
+  border-color: var(--text-dim);
+}
+
+.view-choice[aria-pressed='true'] {
+  color: var(--text);
+}
+
+/* Above its neighbours, so that none of them covers the focus ring. */
+.view-choice:focus-visible {
+  position: relative;
+  z-index: 1;
+}
+
+.view-choice:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.commit-head .failure {
+  margin: 0;
+  font-size: var(--font-sm);
+}
+
+.commit-table .clickable {
+  cursor: pointer;
+}
+
+.commit-table .clickable:hover td,
+.commit-table .focused td,
+.commit-table .focused + .commit-message td {
+  background: var(--bg-hover);
+}
+
+.commit-subject {
+  overflow-wrap: anywhere;
+}
+
+.commit-subject .row-button {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.commit-table .focused .row-button {
+  font-weight: bold;
+}
+
+.commit-check[data-found='changed'] {
+  color: var(--text);
+}
+
+.commit-check[data-found='conflict'] {
+  color: var(--color-conflict);
+}
+
+.commit-check[data-found='not-compared'],
+.commit-check[data-found='not-checked'] {
+  color: var(--color-del);
+}
+
+.commit-legend {
+  margin-top: 4px;
+  font-size: var(--font-sm);
+}
+
+.commits-unlisted {
+  margin-bottom: 4px;
+  font-size: var(--font-sm);
+}
+
+.legend-term {
+  color: var(--text);
+}
+
+.commit-table .commit-message td {
+  padding: 0 0 2px;
+}
+
+.message-lines {
+  margin: 2px 0 4px var(--commit-indent);
+}
+
+.message-line {
+  display: flex;
+  min-height: 1.4em;
+  padding: 0 4px;
+}
+
+.message-line .line-sign {
+  flex: none;
+}
+
+.message-line .line-code {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.section-note .all-commits {
+  margin-left: 4px;
+}
+
+@media (max-width: 600px) {
+  .commit-table th,
+  .commit-table td {
+    padding-right: 8px;
   }
-  50% {
-    opacity: 0.6;
+
+  .commit-note {
+    white-space: normal;
+  }
+
+  .commit-table {
+    --commit-indent: calc(2 * (7ch + 8px));
+  }
+
+  .message-lines {
+    margin-left: 0;
   }
 }
 
-.diff-loading {
-  animation: pulse 1s ease-in-out infinite;
-  pointer-events: none;
+@media (max-width: 700px) {
+  .hunks {
+    font-size: 12px;
+  }
+
+  .conflict-sides {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .conflict-side + .conflict-side {
+    border-left: 0;
+    border-top: 1px solid var(--border);
+  }
+
 }
 
 .footer {
