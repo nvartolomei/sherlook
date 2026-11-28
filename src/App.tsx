@@ -137,7 +137,6 @@ export default function App({ session }: { session: Session }): ReactNode {
 
       {pull.kind === 'pull' && pull.comparison?.kind === 'named' && (
         <ComparisonSection
-          key={`${pull.url} ${pull.comparison.key}`}
           pr={pull.pr}
           comparison={pull.comparison}
           hasToken={view.hasToken}

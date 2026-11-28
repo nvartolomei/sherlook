@@ -292,9 +292,22 @@ export interface StoredChoices {
   readonly setStored: (choices: RowChoices) => void
 }
 
+/// The pair of pushes a comparison is of, in its pull request. The reader's
+/// choices among the files, and each file's own state, belong to one pair.
+function pairOf(pr: PullRef, comparison: Named): string {
+  return `${pr.repo.owner}/${pr.repo.name}#${pr.number} ${comparison.key}`
+}
+
+/// The section stays from pair to pair, and a new pair starts with no
+/// choices. Were it drawn anew for each pair, the files and the room under
+/// them would leave the page before the new ones came, and a browser that
+/// lays out in between, as Safari does, would pull the window up to the
+/// shorter page: the pushes table would jump under the pointer.
 export const ComparisonSection = memo(function ComparisonSection(props: ComparisonSectionProps): ReactNode {
-  const [stored, setStored] = useState<RowChoices | null>(null)
-  return <ComparisonSectionBody {...props} stored={stored} setStored={setStored} />
+  const pair = pairOf(props.pr, props.comparison)
+  const [kept, setKept] = useState<{ readonly pair: string; readonly stored: RowChoices | null }>({ pair, stored: null })
+  const setStored = (stored: RowChoices): void => setKept({ pair, stored })
+  return <ComparisonSectionBody {...props} stored={kept.pair === pair ? kept.stored : null} setStored={setStored} />
 })
 
 /// The section as drawn from the view and the choices, with no state of its own.
@@ -321,8 +334,8 @@ export function ComparisonSectionBody({
     setStored(withDefault(comparison, rows.choices, name, onLoadView))
     onSelectView(name)
   }
-  // A row's own state (a long diff or a conflict's lines shown) belongs to one comparison: its four commits.
-  const compared = four === null ? '' : `${four.b1} ${four.h1} ${four.b2} ${four.h2}`
+  // A row's own state (a long diff or a conflict's lines shown) belongs to one comparison: its pair and its four commits.
+  const compared = `${pairOf(pr, comparison)} ${four === null ? '' : `${four.b1} ${four.h1} ${four.b2} ${four.h2}`}`
   // An unusable focus says itself that nothing is compared, and why.
   const stated = focus !== null && focus.state === 'unusable' && result.state === 'blocked'
   return (

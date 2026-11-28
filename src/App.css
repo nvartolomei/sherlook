@@ -464,9 +464,9 @@ label {
 }
 
 /* A screen of room under the files: when a press makes them shorter (a
-   file collapsing to one line, another view, another commit), the browser
-   need not pull the page down to fill the window, so what is under the
-   pointer stays there. It is a screen less what stands with it when the
+   file collapsing to one line, another view, another commit, another pair
+   of pushes), the browser need not pull the page down to fill the window,
+   so what is under the pointer stays there. It is a screen less what stands with it when the
    page is scrolled to its end and the last file is at its shortest: that
    file from its header down (the header, one line, its 1px bottom border;
    its top border is above the window) and the 12px under it; the section's
