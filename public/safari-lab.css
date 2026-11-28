@@ -1,0 +1,51 @@
+/* A temporary page to try, in Safari on a phone, how sticky headers draw under its bars. */
+:root {
+  --bg: #fff;
+  --own: color-mix(in srgb, #8250df 10%, #fff);
+  --border: #ddd;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html { background: var(--bg); color: #222; font: 14px/1.4 ui-monospace, Menlo, monospace; }
+body { padding: 12px; }
+h1, h2 { margin: 16px 0 4px; }
+p { color: #888; font-size: 12px; margin-bottom: 12px; }
+.end { height: 60vh; }
+
+/* Safari takes no colour for its bars: these boxes are what its probes find. */
+:root::before, :root::after {
+  content: ''; position: fixed; z-index: 4; left: calc(50% - 8px); width: 16px; height: 16px;
+  pointer-events: none; background: rgb(0 0 0 / 0.4%);
+}
+:root::before { top: 0; }
+:root::after { bottom: 0; }
+
+.row { --head: var(--bg); border: 1px solid var(--border); margin: 0 -12px 12px; }
+.row.own { --head: var(--own); }
+.head { position: sticky; top: 0; z-index: 1; background: var(--head); padding: 8px 12px; border-bottom: 1px solid var(--border); }
+.sw { font-size: 11px; color: #888; margin-top: 4px; }
+.line { padding: 0 12px; }
+.line.add { background: #e6ffec; }
+.line.del { background: #ffebe9; }
+
+/* B, D: a transform, so WebKit draws the whole header layer. */
+.v-b .head, .v-d .head { transform: translate(0); }
+
+/* C, D: a band of the header's colour above it, clipped by the row while the header is in place. */
+.v-c .row, .v-d .row { overflow-y: clip; }
+.v-c .head::before, .v-d .head::before {
+  content: ''; position: absolute; bottom: 100%; left: 0; right: 0; height: 100px; background: var(--head);
+}
+
+/* E: an overlay from the row's top to just under its stuck header, grown by the scroll. */
+.v-e .row { position: relative; view-timeline: --row block; }
+.v-e .row::before {
+  content: ''; position: absolute; top: 0; left: 0; right: 0; z-index: 0; height: 0; max-height: 100%;
+  background: var(--head); pointer-events: none;
+}
+@supports (animation-timeline: view()) {
+  .v-e .row::before { animation: grow linear both; animation-timeline: --row; animation-range: exit-crossing; }
+}
+@keyframes grow {
+  from { height: 24px; }
+  to { height: calc(100% + 24px); }
+}
