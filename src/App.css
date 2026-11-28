@@ -93,8 +93,9 @@ html {
   width: 16px;
   height: 16px;
   pointer-events: none;
-  /* An invisible box that lets taps through is looked past. */
-  background: rgb(0 0 0 / 1%);
+  /* An invisible box that lets taps through is looked past; this one is
+     the least visible a colour can be. */
+  background: rgb(0 0 0 / 0.4%);
 }
 
 :root::before {
@@ -719,6 +720,9 @@ label {
   margin-left: calc(50% - var(--row-width) / 2);
   margin-right: calc(50% - var(--row-width) / 2);
   margin-bottom: 12px;
+  /* Clips what its header paints above itself; clip, unlike hidden, leaves
+     the header stuck to the screen. */
+  overflow-y: clip;
 }
 
 /* The row's switch has a column of its own, so a header line is as tall
@@ -737,6 +741,20 @@ label {
   gap: 4px 10px;
   padding: 8px 12px;
   border-bottom: 1px solid var(--border);
+}
+
+/* Stuck, a header stands under Safari's status bar, which shows the page
+   above it blurred: the row's earlier lines. They are painted over in the
+   header's colour; while the header is in its place, this is above the row
+   and clipped. */
+.file-row-head::before {
+  content: '';
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  right: 0;
+  height: 100px;
+  background: inherit;
 }
 
 .file-row-head:last-child {
