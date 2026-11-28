@@ -608,9 +608,10 @@ button {
 }
 
 /* The row's switch has a column of its own, so a header line is as tall
-   with it as without; on a phone it stands under the path, always. The
-   line stays at the top of the screen until its row scrolls past; no
-   ancestor of a row may clip overflow, or it would scroll away. */
+   with it as without; on a phone it stands under the path, always. A label
+   about the views stands beside it. The line stays at the top of the
+   screen until its row scrolls past; no ancestor of a row may clip
+   overflow, or it would scroll away. */
 .file-row-head {
   position: sticky;
   top: 0;
@@ -631,6 +632,15 @@ button {
 .file-row-facts {
   display: flex;
   flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+.file-row-side {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: baseline;
   gap: 4px 10px;
   min-width: 0;
@@ -685,7 +695,10 @@ button {
   .file-row-head {
     grid-template-columns: minmax(0, 1fr);
   }
-  .row-switch {
+  .file-row-side {
+    justify-content: flex-start;
+  }
+  .row-switch:first-child {
     margin-left: -3px;
   }
 }

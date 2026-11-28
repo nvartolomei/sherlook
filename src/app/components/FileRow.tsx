@@ -1,6 +1,6 @@
 import { memo, useCallback, useLayoutEffect, useRef } from 'react'
 import type { ReactNode } from 'react'
-import type { ObjectId, PlannedRow, Row } from '../../core/types.ts'
+import type { ObjectId, PlannedRow, Row, RowLabel } from '../../core/types.ts'
 import type { PullRef } from '../../github/types.ts'
 import type { FullRowView, ViewName } from '../types.ts'
 import { ConflictPanel } from './ConflictPanel.tsx'
@@ -8,7 +8,7 @@ import { unreachable } from './format.ts'
 import type { Words } from './format.ts'
 import { Hunks } from './Hunks.tsx'
 import type { Four, Opening } from './Hunks.tsx'
-import { CLOSED } from './rows.ts'
+import { CLOSED, isSideLabel } from './rows.ts'
 import type { DiffPart, Opened } from './rows.ts'
 import {
   LOAD_ANYWAY,
@@ -87,27 +87,36 @@ export interface RowSwitchProps {
   readonly own?: boolean
   /// The nouns of the mode, as the title line's buttons say them.
   readonly words: Words
+  /// The side labels of the file's interdiff row, drawn before the buttons.
+  readonly labels?: readonly RowLabel[]
   readonly onFlip: (view: ViewName) => void
 }
 
-export function RowSwitch({ shown, waiting, available, own = false, words, onFlip }: RowSwitchProps): ReactNode {
+export function RowSwitch({ shown, waiting, available, own = false, words, labels = [], onFlip }: RowSwitchProps): ReactNode {
   return (
-    <div className="row-switch" role="group" aria-label={ROW_VIEW_CHOICE} data-own-view={own || undefined}>
-      {VIEWS.map((name) => (
-        <button
-          key={name}
-          type="button"
-          className="row-choice"
-          aria-pressed={name === shown}
-          aria-busy={name === waiting || undefined}
-          disabled={!available.includes(name)}
-          title={viewTitle(name, words)}
-          onClick={() => onFlip(name)}
-        >
-          {viewText(name)}
-        </button>
+    <>
+      {labels.filter(isSideLabel).map((label, index) => (
+        <span key={index} className="row-label">
+          {labelText(label, words)}
+        </span>
       ))}
-    </div>
+      <div className="row-switch" role="group" aria-label={ROW_VIEW_CHOICE} data-own-view={own || undefined}>
+        {VIEWS.map((name) => (
+          <button
+            key={name}
+            type="button"
+            className="row-choice"
+            aria-pressed={name === shown}
+            aria-busy={name === waiting || undefined}
+            disabled={!available.includes(name)}
+            title={viewTitle(name, words)}
+            onClick={() => onFlip(name)}
+          >
+            {viewText(name)}
+          </button>
+        ))}
+      </div>
+    </>
   )
 }
 
@@ -117,7 +126,7 @@ function RowHead({ children, control }: { children: ReactNode; control: ReactNod
   return (
     <header className="file-row-head">
       <div className="file-row-facts">{children}</div>
-      {control}
+      <div className="file-row-side">{control}</div>
     </header>
   )
 }
@@ -198,11 +207,13 @@ export const FileRow = memo(function FileRow(props: FileRowProps): ReactNode {
         <span className="file-path">{row.path}</span>
         {rowCounts(row)}
         {tag === null ? null : <span className={`status-tag status-${row.status}`}>{tag}</span>}
-        {row.labels.filter((label) => label !== wholeFileChange(row)).map((label, index) => (
-          <span key={index} className="row-label">
-            {labelText(label, words)}
-          </span>
-        ))}
+        {row.labels
+          .filter((label) => label !== wholeFileChange(row) && !isSideLabel(label))
+          .map((label, index) => (
+            <span key={index} className="row-label">
+              {labelText(label, words)}
+            </span>
+          ))}
       </RowHead>
       {rowBody(opening === undefined ? props : { ...props, opening: { ...opening, onOpen } })}
     </article>

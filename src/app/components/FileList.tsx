@@ -1,6 +1,6 @@
 import { memo, useLayoutEffect, useRef } from 'react'
 import type { MouseEvent, ReactNode } from 'react'
-import type { Comparison, ObjectId, Row } from '../../core/types.ts'
+import type { Comparison, ObjectId, Row, RowLabel } from '../../core/types.ts'
 import type { PullRef } from '../../github/types.ts'
 import type { OtherView, PartialRows, ViewName } from '../types.ts'
 import { RetryButton } from './FailureNotice.tsx'
@@ -243,9 +243,11 @@ function ListRow(props: {
   unloaded: 'loading' | 'failed'
   rowViews: RowViews
   shown: Shown
+  /// The labels of the file's interdiff row, once it is there.
+  labels: readonly RowLabel[]
   onLoadLarge: (oids: readonly ObjectId[]) => void
 }): ReactNode {
-  const { entry, pr, rowViews, onLoadLarge } = props
+  const { entry, pr, rowViews, labels, onLoadLarge } = props
   const { planned, row } = entry
   const { view, set, drawing } = props.shown
   // A row without its result is not yet known well enough to be found in another view.
@@ -256,6 +258,7 @@ function ListRow(props: {
       available={row === null ? [] : rowViews.available}
       own={set !== rowViews.view}
       words={rowViews.sides}
+      labels={labels}
       onFlip={(name) => rowViews.onFlip(entry, name, view)}
     />
   )
@@ -379,9 +382,11 @@ export const FileList = memo(function FileList(props: FileListProps): ReactNode 
   const shown = selected === null ? pickable : pickable.filter(({ planned }) => planned.key === selected)
   const drawRow = (entry: Entry) => {
     const shown = shownOf(entry, lists, rowViews, four)
+    const interdiff = drawingOf(entry, 'interdiff', lists, rowViews, four)
+    const labels = interdiff.kind === 'row' ? interdiff.row.labels : []
     return (
       <RowSlot key={entry.planned.key} settled={shown.view === shown.set}>
-        <ListRow entry={entry} pr={pr} unloaded={unloaded} rowViews={rowViews} shown={shown} onLoadLarge={onLoadLarge} />
+        <ListRow entry={entry} pr={pr} unloaded={unloaded} rowViews={rowViews} shown={shown} labels={labels} onLoadLarge={onLoadLarge} />
       </RowSlot>
     )
   }

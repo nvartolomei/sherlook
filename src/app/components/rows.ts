@@ -6,7 +6,7 @@
 /// its base. 'interdiff' shows both sides, 'new' and 'old' one each, so
 /// 'new' and 'old' meet only through the interdiff's row.
 
-import type { Fallback, PlannedRow, Row, Slot } from '../../core/types.ts'
+import type { Fallback, PlannedRow, Row, RowLabel, Slot } from '../../core/types.ts'
 import type { OtherView, ResultView, ViewName } from '../types.ts'
 import type { SideName } from './format.ts'
 
@@ -52,6 +52,12 @@ function holds(a: FileSides, b: FileSides, at: keyof SidePaths): boolean {
     const path = a[side]?.[at] ?? null
     return path !== null && path === (b[side]?.[at] ?? null)
   })
+}
+
+/// Which one version alone changed the file. It says what the views of the
+/// switch show, so the switch draws it, whatever view the row is in.
+export function isSideLabel(label: RowLabel): boolean {
+  return label.kind === 'only-new' || label.kind === 'only-old'
 }
 
 /// What a list says of a file. 'unknown' while a row that may be it has no result yet.
