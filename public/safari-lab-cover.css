@@ -1,0 +1,41 @@
+/* A temporary page to try, in Safari on a phone, sticky headers on a page that covers the whole screen. */
+:root {
+  --bg: #fff;
+  --own: color-mix(in srgb, #8250df 10%, #fff);
+  --border: #ddd;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html { background: var(--bg); color: #222; font: 14px/1.4 ui-monospace, Menlo, monospace; }
+body { padding: calc(env(safe-area-inset-top) + 12px) calc(env(safe-area-inset-right) + 12px) calc(env(safe-area-inset-bottom) + 12px) calc(env(safe-area-inset-left) + 12px); }
+h1, h2 { margin: 16px 0 4px; }
+p { color: #888; font-size: 12px; margin-bottom: 12px; }
+pre { font-size: 11px; background: #f5f5f5; padding: 8px; margin-bottom: 12px; white-space: pre-wrap; }
+.end { height: 60vh; }
+
+/* Safari takes no colour for its bars: these boxes are what its probes find. */
+:root::before, :root::after {
+  content: ''; position: fixed; z-index: 4; left: calc(50% - 8px); width: 16px; height: 16px;
+  pointer-events: none; background: rgb(0 0 0 / 0.4%);
+}
+:root::before { top: 0; }
+:root::after { bottom: 0; }
+
+/* Where the fixed frame starts and ends; too small for Safari to take a colour from. */
+.tick { position: fixed; z-index: 4; left: 0; width: 20px; height: 3px; background: red; pointer-events: none; }
+.tick-top { top: 0; }
+.tick-bottom { bottom: 0; }
+
+/* Measures the safe-area insets for the readout. */
+.probe { position: absolute; visibility: hidden; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+
+.row { --head: var(--bg); border: 1px solid var(--border); margin: 0 -12px 12px; overflow-y: clip; }
+.row.own { --head: var(--own); }
+.head { position: sticky; z-index: 1; background: var(--head); padding: 8px 12px; border-bottom: 1px solid var(--border); }
+.v-top0 .head { top: 0; }
+.v-inset .head { top: env(safe-area-inset-top); }
+/* A band of the header's colour above it, clipped by the row while the header is in place. */
+.head::before { content: ''; position: absolute; bottom: 100%; left: 0; right: 0; height: 120px; background: var(--head); }
+.sw { font-size: 11px; color: #888; margin-top: 4px; }
+.line { padding: 0 12px; }
+.line.add { background: #e6ffec; }
+.line.del { background: #ffebe9; }
