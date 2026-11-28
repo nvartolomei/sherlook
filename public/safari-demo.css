@@ -1,0 +1,55 @@
+/* A temporary page to try ways of living with Safari's bars on a phone. */
+:root {
+  --bg: #fff;
+  --own: color-mix(in srgb, #8250df 10%, #fff);
+  --border: #ddd;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html { background: var(--bg); color: #222; font: 14px/1.4 ui-monospace, Menlo, monospace; }
+body { padding: 12px; }
+h1 { margin: 12px 0 4px; }
+p { color: #888; font-size: 12px; margin-bottom: 12px; }
+.intro { color: #222; font-size: 14px; }
+.end { height: 70vh; }
+.demos { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; }
+.demos a { color: #8250df; }
+.demos a[aria-current] { color: #222; font-weight: bold; text-decoration: none; }
+
+.row { --head: var(--bg); position: relative; border: 1px solid var(--border); margin: 0 -12px 12px; }
+.row.own { --head: var(--own); }
+.line { padding: 0 12px; }
+.line.add { background: #e6ffec; }
+.line.del { background: #ffebe9; }
+.add-n { color: #1a7f37; }
+.del-n { color: #cf222e; }
+.sw { font-size: 11px; color: #888; margin-top: 4px; }
+
+.head, .copy { padding: 8px 12px; border-bottom: 1px solid var(--border); background: var(--head); }
+
+/* The header sticks. Safari fills its status bar from it while it is stuck,
+   and lets go once it has left the top, because it is hidden itself: what it
+   shows (its lines, and its background and border drawn by ::before) is not. */
+.head { position: sticky; top: 0; z-index: 1; visibility: hidden; }
+.head > *, .head::before { visibility: visible; }
+.head::before { content: ''; position: absolute; inset: 0 0 -1px; z-index: -1; background: inherit; border-bottom: inherit; }
+
+/* An ordinary copy of the header in its place, under it: Safari draws it
+   where it draws no sticky header, behind its bars. */
+.copy { position: absolute; top: 0; left: 0; right: 0; z-index: 0; }
+
+/* Small boxes where Safari probes for a colour, too small to give one. */
+.decoy { position: fixed; z-index: 4; left: calc(50% - 8px); width: 16px; height: 16px; pointer-events: none; background: rgb(0 0 0 / 0.4%); }
+.decoy-top { top: 0; }
+.decoy-bottom { bottom: 0; }
+
+/* A strip as wide as the screen at the bottom, in the page colour: Safari
+   fills the address bar's area with it. */
+.strip-bottom { display: none; position: fixed; z-index: 4; left: 0; right: 0; bottom: 0; height: 11px; pointer-events: none; background: var(--bg); }
+
+/* 1: header copies; the top box only in 3, where the script moves it. */
+.decoy-top { display: none; }
+:root[data-v='3'] .decoy-top { display: block; }
+.decoy-top[hidden] { display: none !important; }
+/* 2: no copies; the strip instead of the bottom box. */
+:root[data-v='2'] .copy, :root[data-v='2'] .decoy-bottom { display: none; }
+:root[data-v='2'] .strip-bottom { display: block; }
