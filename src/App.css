@@ -71,6 +71,9 @@
 /* The colours are the root's own: the body is a size container, and a
    contained body does not hand its background to the canvas. */
 html {
+  /* Phones enlarge text in blocks wider than the screen, as a diff row with a long line is. */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
   overflow-x: auto;
   color: var(--text);
   background: var(--bg);
