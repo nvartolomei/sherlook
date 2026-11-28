@@ -20,7 +20,7 @@ import type {
   Version,
 } from '../core/types.ts'
 import type { EpochMs, GitHub, GitHubFailure, PullRef, PullRequestSnapshot } from '../github/types.ts'
-import type { CandidateTip, HeadChoice, HeadRow, HistoryModule, PushHistory, Selection } from '../history/types.ts'
+import type { CandidateTip, HeadRow, HistoryModule, PushHistory, Selection } from '../history/types.ts'
 
 // ---------------------------------------------------------------------------
 // URL: ?pull=<PR URL>&commit=<new head SHA>&base=<old head SHA | none>
@@ -106,6 +106,13 @@ export interface HistoryRowView {
   readonly isNew: boolean
   /// True for every row whose SHA is the old head's.
   readonly isOld: boolean
+  /// While the URL names a pair, true for an enabled row: `Session.selectNew`
+  /// accepts its SHA.
+  readonly canBeNew: boolean
+  /// While the URL names a pair, true for an enabled row with an enabled row
+  /// of another SHA after its SHA's last row: `Session.selectOld` accepts its
+  /// SHA, and has a push to move the new head to if it must.
+  readonly canBeOld: boolean
 }
 
 /// The history as it can be drawn now.
@@ -127,7 +134,7 @@ export type FetchState =
   | { readonly state: 'failed'; readonly failure: Failure; readonly retryAt: EpochMs | null }
   | { readonly state: 'done' }
 
-/// The history section: what is drawn, and the state of this load's fetch.
+/// The pushes: what is drawn, and the state of this load's fetch.
 export interface HistoryView {
   /// What can be drawn now: this load's snapshot, else the cached one, else null.
   readonly shown: ShownHistory | null
@@ -252,10 +259,6 @@ export type ComparisonView =
       /// long as it does; what `Session.loadView` asked for does too.
       readonly sides: string
       readonly selection: Selection
-      /// What the old side can be set to, besides 'none': the SHA of each
-      /// enabled row other than the new head's, once, at its last row and in
-      /// row order; then the current old head if it is outside the push history.
-      readonly oldChoices: readonly HeadChoice[]
       /// The whole versions the selection names, with or without a focus.
       readonly old: VersionView
       readonly new: VersionView
@@ -350,19 +353,23 @@ export interface Session {
   /// of it is in flight. Returns false, and changes nothing, when `text` is
   /// not a pull request URL.
   openPullRequest(text: string): boolean
-  /// A reviewer's choice (pushState): the row's commit becomes the new head
-  /// and the old head what `HistoryModule.resolvePair` picks for it. `index` is
-  /// `HeadRow.index` in the history now shown. Nothing happens for a
-  /// disabled row or when no history is shown.
-  selectRow(index: number): void
-  /// A reviewer's choice (pushState): the old head, with the new head kept.
+  /// A reviewer's choice (pushState): the new head, with the old head kept
+  /// while it stays before it. An old head at or after the new one's push
+  /// moves to the nearest enabled push before it of another SHA, or to
+  /// 'none'. Nothing happens for a SHA that is no enabled row of the history
+  /// shown.
+  selectNew(sha: CommitSha): void
+  /// A reviewer's choice (pushState): the old head, with the new head kept
+  /// while it stays after it. A new head at or before the old one's push
+  /// moves to the nearest enabled push after it of another SHA; with none
+  /// there, nothing happens. A push is a SHA's last row, as in `HeadChoice`.
   selectOld(old: CommitSha | 'none'): void
   /// A reviewer's choice (pushState): compare one line of the commit list
   /// alone. `index` is the line's place in `CommitsView.pairs` as now shown;
   /// null returns to the whole versions. A line names the commits it has:
   /// both for a pair, the new one for an added commit, the old one for a
   /// dropped commit. Nothing happens while the list is not ready. The view
-  /// is kept. `selectRow`, `selectOld` and `openPullRequest` drop the focus
+  /// is kept. `selectNew`, `selectOld` and `openPullRequest` drop the focus
   /// and the view.
   selectCommit(index: number | null): void
   /// A reviewer's choice (pushState): which diff the files show. Nothing

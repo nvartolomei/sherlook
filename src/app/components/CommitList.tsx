@@ -12,7 +12,7 @@ import {
   CHECK_REFUSED,
   COMPARE_COMMIT_ALONE,
   COMMITS_MEAN,
-  COMPARE_WHOLE_VERSIONS,
+  COMPARE_WHOLE_PUSHES,
   NEW,
   OLD,
   checkRefused,
@@ -152,7 +152,7 @@ function pairingRows(pairing: CommitPairing, check: CommitCheck, index: number, 
         {shaCell(old, pr)}
         {shaCell(next, pr)}
         <td className="commit-subject">
-          <button type="button" className="row-button" title={focused ? COMPARE_WHOLE_VERSIONS : COMPARE_COMMIT_ALONE}>
+          <button type="button" className="row-button" title={focused ? COMPARE_WHOLE_PUSHES : COMPARE_COMMIT_ALONE}>
             {subject}
           </button>
           {oldSubject === null ? null : (
@@ -207,7 +207,7 @@ export const CommitList = memo(function CommitList(props: CommitListProps): Reac
   }
 
   return (
-    <section className="commit-list" data-state={commits.state}>
+    <section id="commits" className="section commit-list" data-state={commits.state}>
       {/* What comes and goes stands on the heading's line, so that it moves no line of the list. */}
       <div className="commit-head">
         <h2>{COMMITS_TITLE}</h2>

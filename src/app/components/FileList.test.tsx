@@ -112,7 +112,6 @@ function props(view: NamedView, stored: RowChoices | null, calls?: Calls): Compa
   return {
     pr: PR,
     comparison: view,
-    onSelectOld: noop,
     onSelectCommit: noop,
     onSelectView: (name) => calls?.selected.push(name),
     onLoadView: (name) => calls?.loaded.push(name),
@@ -121,6 +120,8 @@ function props(view: NamedView, stored: RowChoices | null, calls?: Calls): Compa
     onRetry: noop,
     onLoadLarge: noop,
     hasToken: true,
+    printList: true,
+    printResult: true,
     stored,
     setStored: (next) => calls?.stored.push(next),
   }

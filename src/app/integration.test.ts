@@ -335,7 +335,6 @@ describe('one path for every pair', () => {
 
     expect(comparison.commits).toEqual({ b1: M1, h1: M1, b2: M1, h2: H2 })
     expect(pair.selection).toEqual({ new: { sha: H2, row: 1 }, old: { sha: M1, row: null } })
-    expect(pair.oldChoices.at(-1)).toEqual({ sha: M1, row: null })
     expect(pullOf(view).history.shown?.rows.some((row) => row.isOld)).toBe(false)
     expect(rowsOf(comparison)).toEqual([
       `changed ${DEEP}`,
@@ -359,7 +358,7 @@ describe('one path for every pair', () => {
     const view = await page.rest()
     expect(pullOf(view).history.shown?.rows.map((row) => [row.row.sha, row.isNew, row.isOld])).toEqual([[H1, true, false]])
     expect(pairOf(view).selection.old).toBe('none')
-    expect(pairOf(view).oldChoices).toEqual([])
+    expect(pullOf(view).history.shown?.rows.some((row) => row.canBeOld)).toBe(false)
     expect(readyOf(view).commits).toEqual({ b1: M0, h1: M0, b2: M0, h2: H1 })
     expect(page.navigation.writes).toEqual([{ how: 'replace', search: link({ commit: H1, base: 'none' }) }])
   })
@@ -426,7 +425,7 @@ describe('one commit of the list', () => {
     const markup = draw(page)
     expect(titleOf(markup)).toContain(shortSha(R2))
     expect(titleOf(markup)).toContain(shortSha(S2))
-    const [, marked, ...others] = markup.slice(markup.indexOf('class="commit-list"')).split('aria-current="true"')
+    const [, marked, ...others] = markup.slice(markup.indexOf('id="commits"')).split('aria-current="true"')
     expect(others).toEqual([])
     expect(marked.slice(0, marked.indexOf('</tr>'))).toContain(`>${shortSha(R2)}<`)
     // R2's own change against S2's, and not the commit the whole versions differ by as well.
@@ -788,7 +787,7 @@ describe('the switch on the page', () => {
     expect(drawnLines(markup)).toEqual(ownLines(dropped))
     for (const head of headsOf('old', 'parent', dropped)) expect(markup).toContain(head)
     expect(files(markup)).not.toMatch(/\bnew\b/)
-    const [, marked, ...others] = markup.slice(markup.indexOf('class="commit-list"')).split('aria-current="true"')
+    const [, marked, ...others] = markup.slice(markup.indexOf('id="commits"')).split('aria-current="true"')
     expect(others).toEqual([])
     expect(marked.slice(0, marked.indexOf('</tr>'))).toContain(`>${shortSha(P2)}<`)
     expect(page.navigation.entries).toEqual([pair, `${pair}&onlyold=${P2}`])
@@ -1078,7 +1077,7 @@ describe('one file in three views', () => {
     const choices: readonly [string, (page: Page) => void][] = [
       ['a line of the commit list', (page) => pressLine(page, 0)],
       ['another old push', (page) => page.session.selectOld('none')],
-      ['another new push', (page) => page.session.selectRow(0)],
+      ['another new push', (page) => page.session.selectNew(pullOf(page.session.getView()).history.shown?.rows[0].row.sha ?? H1)],
     ]
     for (const [choice, choose] of choices) {
       const page = await withAllViews('interdiff')
@@ -1364,7 +1363,7 @@ describe('what GitHub will not give', () => {
     expect(page.count('trees') + page.count('blobs')).toBe(0)
 
     const writes = page.navigation.writes.length
-    page.session.selectRow(0)
+    page.session.selectNew(H1)
     expect(page.navigation.writes).toHaveLength(writes)
     page.session.selectOld(H2)
     const after = await page.rest()

@@ -1,66 +1,46 @@
 import { memo, useState } from 'react'
 import type { ReactNode } from 'react'
-import type { CommitSha, ObjectId } from '../../core/types.ts'
+import type { ObjectId } from '../../core/types.ts'
 import type { PullRef } from '../../github/types.ts'
-import type { HeadChoice } from '../../history/types.ts'
-import type { ComparisonView, FocusView, ResultView, VersionView, ViewName } from '../types.ts'
+import type { ComparisonView, FocusView, ResultView, ViewName } from '../types.ts'
 import { CommitList } from './CommitList.tsx'
 import { FailureNotice, RetryButton } from './FailureNotice.tsx'
 import { FileList } from './FileList.tsx'
 import type { RowViews } from './FileList.tsx'
-import { commitUrl, shortSha, unreachable, viewWords } from './format.ts'
+import { unreachable, viewWords } from './format.ts'
 import type { Words } from './format.ts'
 import type { Four } from './Hunks.tsx'
-import { LineFold } from './LineFold.tsx'
 import { choicesFor, entriesOfResult, flipped, knownSides, listsOf, sidesOf, sidesShown, withOpened } from './rows.ts'
 import type { Entry, Lists, RowChoices } from './rows.ts'
+import { listsCommits } from './sections.ts'
 import { Spinner } from './Spinner.tsx'
 import {
   ALL_COMMITS,
   FOCUSED,
   FOCUS_PENDING,
-  BRANCH_MEANS,
-  METHOD_NO_OLD,
-  OLD_CHOICE_USE,
-  NEW,
-  NO_OLD_VERSION,
-  OLD,
-  OLD_VERSION_CHOICE,
   ROOM_LEFT_BLANK,
   VIEWS,
   VIEW_CHOICE,
   WHOLE,
-  behindText,
-  commitsFailure,
   filesMean,
   focusMethod,
   focusTitle,
   focusUnusableText,
-  headChoiceText,
-  methodText,
-  ownCommitsText,
-  printedOnce,
   progressOf,
   resultText,
-  tipText,
-  unnamedText,
-  versionText,
   viewText,
   viewTitle,
 } from './text.ts'
-import type { FailedPart } from './text.ts'
 
-const TITLE = '## comparison'
 const FILES_TITLE = '## files'
-const NONE = 'none'
 
-/// The comparison of the selected pair, drawn from the view and nothing else.
+type Named = Extract<ComparisonView, { kind: 'named' }>
+
+/// The comparison of the selected pair, its commits and its files, drawn
+/// from the view and nothing else. The pair itself is chosen in the pushes.
 export interface ComparisonSectionProps {
   readonly pr: PullRef
-  readonly comparison: ComparisonView
-  /// The branch the pull request merges into, as GitHub names it.
-  readonly baseBranch?: string
-  readonly onSelectOld: (old: CommitSha | 'none') => void
+  readonly comparison: Named
   /// Compares one line of the commit list alone; null compares the whole versions again.
   readonly onSelectCommit: (index: number | null) => void
   /// Chooses which diff the files show.
@@ -75,98 +55,10 @@ export interface ComparisonSectionProps {
   readonly onLoadLarge: (oids: readonly ObjectId[]) => void
   /// `View.hasToken`.
   readonly hasToken: boolean
-}
-
-type Named = Extract<ComparisonView, { kind: 'named' }>
-
-function commitLink(pr: PullRef, sha: CommitSha, text: string): ReactNode {
-  const url = commitUrl(pr.repo, sha)
-  return url === null ? (
-    text
-  ) : (
-    <a className="ext-link" href={url} target="_blank" rel="noreferrer">
-      {text}
-    </a>
-  )
-}
-
-function OldSelect(props: {
-  selection: Named['selection']
-  choices: readonly HeadChoice[]
-  onSelectOld: (old: CommitSha | 'none') => void
-}): ReactNode {
-  const { old } = props.selection
-  const listed = old === 'none' || props.choices.some((choice) => choice.sha === old.sha)
-  const choices = listed ? props.choices : [...props.choices, old]
-  return (
-    <select
-      className="old-select"
-      aria-label={OLD_VERSION_CHOICE}
-      value={old === 'none' ? NONE : old.sha}
-      onChange={(event) => {
-        const value = event.target.value
-        const choice = choices.find((candidate) => candidate.sha === value)
-        if (value === NONE) props.onSelectOld('none')
-        else if (choice !== undefined) props.onSelectOld(choice.sha)
-      }}
-    >
-      <option value={NONE}>{NO_OLD_VERSION}</option>
-      {choices.map((choice) => (
-        <option key={choice.sha} value={choice.sha}>
-          {headChoiceText(choice)}
-        </option>
-      ))}
-    </select>
-  )
-}
-
-/// What is known of a version, after its name and its head. A version that
-/// failed says "not loaded", and why when `printFailure` is true: a failure
-/// that several parts share is printed by the first of them.
-function VersionFacts(props: {
-  pr: PullRef
-  head: HeadChoice | 'none'
-  view: VersionView
-  hasToken: boolean
-  printFailure: boolean
-  onRetry: () => void
-}): ReactNode {
-  const { pr, head, view, hasToken } = props
-  const sha = head === 'none' ? null : head.sha
-  switch (view.state) {
-    case 'empty':
-      return <div className="version-facts" />
-    case 'resolving':
-      return (
-        <div className="version-facts dim" role="status">
-          <Spinner /> {versionText(view, sha)}
-        </div>
-      )
-    case 'failed':
-      return (
-        <div className="version-facts">
-          <span className="error">{versionText(view, sha)}</span>
-          {props.printFailure ? (
-            <FailureNotice failure={view.failure} retryAt={view.retryAt} onRetry={props.onRetry} hasToken={hasToken} />
-          ) : null}
-        </div>
-      )
-    case 'unavailable':
-      return <div className="version-facts error">{versionText(view, sha)}</div>
-    case 'based':
-      return (
-        <div className="version-facts">
-          <span>
-            {ownCommitsText(view)} {commitLink(pr, view.version.base, shortSha(view.version.base))}
-          </span>
-          <LineFold title={behindText(view)} className="version-tip dim">
-            {tipText(view.tip)}
-          </LineFold>
-        </div>
-      )
-    default:
-      return unreachable(view, null)
-  }
+  /// Whether the commit list and the result print their failure: false when
+  /// an earlier part of the page printed the same one.
+  readonly printList: boolean
+  readonly printResult: boolean
 }
 
 /// How far the comparison has come, for a result that is still loading.
@@ -409,8 +301,6 @@ export const ComparisonSection = memo(function ComparisonSection(props: Comparis
 export function ComparisonSectionBody({
   pr,
   comparison,
-  baseBranch,
-  onSelectOld,
   onSelectCommit,
   onSelectView,
   onLoadView,
@@ -419,18 +309,12 @@ export function ComparisonSectionBody({
   onRetry,
   onLoadLarge,
   hasToken,
+  printList,
+  printResult,
   stored,
   setStored,
 }: ComparisonSectionProps & StoredChoices): ReactNode {
-  if (comparison.kind === 'unnamed') {
-    return (
-      <section className="section comparison" data-kind="unnamed">
-        <h2>{TITLE}</h2>
-        <p className="error">{unnamedText(comparison.param, comparison.text)}</p>
-      </section>
-    )
-  }
-  const { selection, result, four, focus, view } = comparison
+  const { result, four, focus, view } = comparison
   const sides = focus === null ? WHOLE : FOCUSED
   const rows = rowViewsOf(comparison, sides, stored, { setStored, onLoadView, onLoadRowInFull, onRetry })
   const onDefault = (name: ViewName): void => {
@@ -441,59 +325,9 @@ export function ComparisonSectionBody({
   const compared = four === null ? '' : `${four.b1} ${four.h1} ${four.b2} ${four.h2}`
   // An unusable focus says itself that nothing is compared, and why.
   const stated = focus !== null && focus.state === 'unusable' && result.state === 'blocked'
-  // A pending list under a blocked result waits for a base that is not coming.
-  const listCommits = comparison.commits.state !== 'pending' || result.state !== 'blocked'
-  const failedOf = (view: VersionView | ResultView): FailedPart | null => (view.state === 'failed' ? view : null)
-  const [printOld, printNew, printList, printResult] = printedOnce(
-    [failedOf(comparison.old), failedOf(comparison.new), listCommits ? commitsFailure(comparison.commits) : null, failedOf(result)],
-    hasToken,
-  )
   return (
-    <section className="section comparison" data-kind="named" data-result={result.state}>
-      <h2>{TITLE}</h2>
-      <div className="section-note">
-        <p>{OLD_CHOICE_USE}</p>
-        <p>
-          {selection.old === 'none'
-            ? METHOD_NO_OLD
-            : methodText(baseBranch ?? null).map((part) =>
-                typeof part === 'string' ? (
-                  part
-                ) : (
-                  <code key="branch" className="branch" title={BRANCH_MEANS}>
-                    {part.branch}
-                  </code>
-                ),
-              )}
-        </p>
-      </div>
-      <div className="versions">
-        <div className="version-line" data-side="old" data-state={comparison.old.state}>
-          <span className="version-name">{OLD}</span>
-          <OldSelect selection={selection} choices={comparison.oldChoices} onSelectOld={onSelectOld} />
-          <VersionFacts
-            pr={pr}
-            head={selection.old}
-            view={comparison.old}
-            hasToken={hasToken}
-            printFailure={printOld}
-            onRetry={onRetry}
-          />
-        </div>
-        <div className="version-line" data-side="new" data-state={comparison.new.state}>
-          <span className="version-name">{NEW}</span>
-          <span className="version-head">{commitLink(pr, selection.new.sha, headChoiceText(selection.new))}</span>
-          <VersionFacts
-            pr={pr}
-            head={selection.new}
-            view={comparison.new}
-            hasToken={hasToken}
-            printFailure={printNew}
-            onRetry={onRetry}
-          />
-        </div>
-      </div>
-      {listCommits ? (
+    <>
+      {listsCommits(comparison) ? (
         <CommitList
           commits={comparison.commits}
           focus={focus}
@@ -505,7 +339,7 @@ export function ComparisonSectionBody({
           printFailure={printList}
         />
       ) : null}
-      <section className="files">
+      <section id="files" className="section files" data-result={result.state}>
         <div className="files-head">
           <h2>{FILES_TITLE}</h2>
           <ViewSwitch view={view} words={sides} onSelectView={onDefault} />
@@ -532,6 +366,6 @@ export function ComparisonSectionBody({
           {ROOM_LEFT_BLANK}
         </div>
       </section>
-    </section>
+    </>
   )
 }

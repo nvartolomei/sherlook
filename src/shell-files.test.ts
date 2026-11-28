@@ -9,7 +9,7 @@ const SHELL = [
   './main.tsx',
   './app/components/EntryForm.tsx',
   './app/components/RecentList.tsx',
-  './app/components/HistoryTable.tsx',
+  './app/components/PushesSection.tsx',
   './app/components/entry.ts',
 ]
 

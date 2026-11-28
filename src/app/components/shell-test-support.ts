@@ -56,21 +56,28 @@ export function snapshot(title = 'Add the thing'): PullRequestSnapshot {
 
 /// A line of a history under construction: a head, or a base event.
 export type Line =
-  | { readonly head: Omit<HeadRow, 'index'>; readonly enabled?: boolean; readonly isNew?: boolean; readonly isOld?: boolean }
+  | {
+      readonly head: Omit<HeadRow, 'index'>
+      readonly enabled?: boolean
+      readonly isNew?: boolean
+      readonly isOld?: boolean
+      readonly canBeNew?: boolean
+      readonly canBeOld?: boolean
+    }
   | { readonly separator: Separator }
 
 export function head(
   kind: HeadRow['kind'],
   commit: CommitSha | null,
   at: EpochMs | null,
-  marks: { enabled?: boolean; isNew?: boolean; isOld?: boolean } = {},
+  marks: { enabled?: boolean; isNew?: boolean; isOld?: boolean; canBeNew?: boolean; canBeOld?: boolean } = {},
   actor: string | null = at === null ? null : 'ann',
 ): Line {
   return { head: { kind, sha: commit, at, actor }, ...marks }
 }
 
 /// A history as the session would show it. A head is enabled unless it says
-/// otherwise or has no SHA.
+/// otherwise or has no SHA, and can be new or old only when it says so.
 export function shown(
   lines: readonly Line[],
   options: { notes?: readonly HistoryNote[]; from?: 'cache' | 'network'; title?: string } = {},
@@ -91,6 +98,8 @@ export function shown(
       enabled: line.enabled ?? row.sha !== null,
       isNew: line.isNew ?? false,
       isOld: line.isOld ?? false,
+      canBeNew: line.canBeNew ?? false,
+      canBeOld: line.canBeOld ?? false,
     })
   }
   return {
@@ -118,7 +127,7 @@ export function fakeSession(shownView: View): Session {
     subscribe: () => () => {},
     getView: () => shownView,
     openPullRequest: () => true,
-    selectRow: ignore,
+    selectNew: ignore,
     selectOld: ignore,
     selectCommit: ignore,
     selectView: ignore,

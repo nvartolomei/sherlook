@@ -16,14 +16,14 @@ import {
   shown,
   view,
 } from './app/components/shell-test-support.ts'
-import { INVALID_PULL_URL, NEEDS_TOKEN } from './app/components/text.ts'
+import { INVALID_PULL_URL, NEEDS_TOKEN, failureText } from './app/components/text.ts'
 
 // The comparison section has its own tests. Here it is a stub that prints
 // the props the shell hands it.
 vi.mock('./app/components/ComparisonSection.tsx', () => ({
   ComparisonSection: (props: ComparisonSectionProps) => (
     <section data-stub="comparison">
-      {`${props.pr.repo.owner}/${props.pr.repo.name}#${props.pr.number} ${props.comparison.kind} hasToken=${props.hasToken}`}
+      {`${props.pr.repo.owner}/${props.pr.repo.name}#${props.pr.number} ${props.comparison.kind} hasToken=${props.hasToken} printList=${props.printList} printResult=${props.printResult}`}
     </section>
   ),
 }))
@@ -44,7 +44,6 @@ function named(parts: Partial<Named> = {}): ComparisonView {
     key: 'pair',
     sides: 'pair whole',
     selection: { new: { sha: sha(0xa11ce03), row: 2 }, old: { sha: sha(0xa11ce02), row: 1 } },
-    oldChoices: [],
     old: { state: 'resolving' },
     new: { state: 'resolving' },
     focus: null,
@@ -72,12 +71,12 @@ function tokenNotice(markup: string): string | null {
 }
 
 describe('App', () => {
-  it('draws the start page: the form and the recent list, titled "sherlook", with no history section', () => {
+  it('draws the start page: the form and the recent list, titled "sherlook", with no pushes section', () => {
     const markup = render(START)
     expect(markup).toContain('<title>sherlook</title>')
     expect(markup).toContain('## recently reviewed')
     expect(markup).toContain('id="pr-url-input"')
-    expect(markup).not.toContain('## history')
+    expect(markup).not.toContain('## pushes')
     expect(markup).not.toContain('data-stub')
   })
 
@@ -87,28 +86,27 @@ describe('App', () => {
     expect(markup).toContain('value="not-a-pr-url"')
     expect(markup).toContain('## recently reviewed')
     expect(markup).not.toMatch(/Loading/i)
-    expect(markup).not.toContain('## history')
+    expect(markup).not.toContain('## pushes')
     expect(markup).toContain('<title>sherlook</title>')
   })
 
-  it('draws a pull request: its address in the field, its history, its title in the document title, or its name alone while the history is not known', () => {
+  it('draws a pull request: its address in the field, its pushes, its title in the document title, or its name alone while the pushes are not known', () => {
     const markup = render(view(pullView({ shown: HISTORY, fetch: DONE })))
     expect(markup).toContain('<title>+- example/repo#7 Add the thing — sherlook</title>')
     expect(markup).toContain(`value="${PR_URL}"`)
-    expect(markup).toContain('## history')
-    expect(markup).toContain('data-row="2"')
+    expect(markup).toContain('## pushes')
+    expect(markup).toContain('aria-current="true"')
     expect(markup).not.toContain('## recently reviewed')
     const loading = render(view(pullView({ shown: null, fetch: { state: 'loading' } })))
     expect(loading).toContain('<title>+- example/repo#7 — sherlook</title>')
     expect(loading).toContain('Loading the pull request from GitHub')
   })
 
-  it('draws the comparison section exactly when the view has a comparison, with the pull request and hasToken', () => {
+  it('draws the commits and the files exactly when the address names a pair, with the pull request and hasToken', () => {
     expect(render(view(withComparison(null)))).not.toContain('data-stub')
-    expect(render(view(withComparison(named())))).toContain('example/repo#7 named hasToken=true</section>')
-    expect(render(view(withComparison({ kind: 'unnamed', param: 'commit', text: 'abc' }), false))).toContain(
-      'example/repo#7 unnamed hasToken=false</section>',
-    )
+    expect(render(view(withComparison({ kind: 'unnamed', param: 'commit', text: 'abc' })))).not.toContain('data-stub')
+    expect(render(view(withComparison(named())))).toContain('example/repo#7 named hasToken=true')
+    expect(render(view(withComparison(named()), false))).toContain('example/repo#7 named hasToken=false')
   })
 
   it('writes a pull request title as text, in the page and in the document title', () => {
@@ -165,6 +163,37 @@ describe('the sentence beside the token field', () => {
       view(withComparison(named({ result: { ...failed({ kind: 'rate-limited', resetAt: null }), partial: null } }))),
     ]
     for (const each of views) expect(tokenNotice(render(each))).toBeNull()
+  })
+})
+
+describe('a failure that several parts share', () => {
+  const network = { state: 'failed', failure: { kind: 'network' }, retryAt: null } as const
+  const Retry = '>Retry</button>'
+
+  it('is printed once, with one Retry, by the first part in page order; the others say only that they are not loaded', () => {
+    const shared = named({ old: network, new: network, commits: network, result: { ...network, partial: null } })
+    const markup = render(view(withComparison(shared)))
+    expect(markup.split(failureText(network.failure, true)).length - 1).toBe(1)
+    expect(markup.split(Retry).length - 1).toBe(1)
+    expect(markup.slice(markup.indexOf('data-side="old"'), markup.indexOf('data-side="new"'))).toContain(Retry)
+    expect(markup).toContain('printList=false printResult=false')
+
+    // The pull request's own fetch comes first: a cached history that failed to refresh prints it on the heading's line.
+    const refreshed = render(view(pullView({ shown: { ...HISTORY, from: 'cache' }, fetch: network }, shared)))
+    expect(refreshed.split(Retry).length - 1).toBe(1)
+    expect(refreshed.slice(refreshed.indexOf('pushes-head'), refreshed.indexOf('section-note'))).toContain(Retry)
+    expect(refreshed).toContain('printList=false printResult=false')
+  })
+
+  it('is two sentences when the failures differ', () => {
+    const other = { state: 'failed', failure: { kind: 'http', status: 502 }, retryAt: null } as const
+    const markup = render(view(withComparison(named({ old: network, new: other, result: { ...other, partial: null } }))))
+    expect(markup).toContain(failureText(network.failure, true))
+    expect(markup).toContain(failureText(other.failure, true))
+    expect(markup.split(Retry).length - 1).toBe(2)
+    expect(markup).toContain('printList=false printResult=false')
+    const later = render(view(withComparison(named({ result: { ...other, partial: null } }))))
+    expect(later).toContain('printList=false printResult=true')
   })
 })
 

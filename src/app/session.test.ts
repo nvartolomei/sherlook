@@ -377,10 +377,10 @@ describe('writing the URL', () => {
     expect(escaped.navigation.entries).toHaveLength(1)
   })
 
-  it('each choice writes one pushState naming what it chose: selectRow, selectOld, selectCommit per line kind (pair, added, dropped, null), selectView (the interdiff takes view out), openPullRequest', async () => {
+  it('each choice writes one pushState naming what it chose: selectNew, selectOld, selectCommit per line kind (pair, added, dropped, null), selectView (the interdiff takes view out), openPullRequest', async () => {
     const page = rig(link({ commit: H3, base: H2 }))
     await page.settle(LATER_PUSH)
-    page.session.selectRow(1)
+    page.session.selectNew(H2)
     page.session.selectOld('none')
     page.session.selectOld(H1)
     await page.settle(LATER_PUSH)
@@ -405,7 +405,24 @@ describe('writing the URL', () => {
     )
   })
 
-  it('a choice that names nothing new writes nothing, requests nothing and tells nobody: the row or old head shown, a disabled row, a line or view before the history answered, an index outside the list, the line focused, null without a focus, text that is no pull request URL, a view not available or already shown, loadView of a view not available', async () => {
+  it('keeps old before new: a new head at or before the old one moves old to the push before it, or to none; an old head at or after the new one moves new to the push after it', async () => {
+    const cases: [string, (session: Session) => void, string][] = [
+      [link({ commit: H3, base: H1 }), (session) => session.selectNew(H2), link({ commit: H2, base: H1 })],
+      [link({ commit: H3, base: H2 }), (session) => session.selectNew(H2), link({ commit: H2, base: H1 })],
+      [link({ commit: H3, base: H2 }), (session) => session.selectNew(H1), link({ commit: H1, base: 'none' })],
+      [link({ commit: H3, base: H1 }), (session) => session.selectOld(H2), link({ commit: H3, base: H2 })],
+      [link({ commit: H2, base: H1 }), (session) => session.selectOld(H2), link({ commit: H3, base: H2 })],
+      [link({ commit: H1, base: 'none' }), (session) => session.selectOld(H2), link({ commit: H3, base: H2 })],
+    ]
+    for (const [search, choose, chosen] of cases) {
+      const page = rig(search)
+      await page.settle(WORLD)
+      choose(page.session)
+      expect(page.navigation.writes, search).toEqual([{ how: 'push', search: chosen }])
+    }
+  })
+
+  it('a choice that names nothing new writes nothing, requests nothing and tells nobody: the new or old head shown, a disabled push, an old head with no push after it to move the new one to, a line or view before the history answered, an index outside the list, the line focused, null without a focus, text that is no pull request URL, a view not available or already shown, loadView of a view not available', async () => {
     const gone: World = { ...WORLD, ranges: { ...WORLD.ranges, [`${TIP}...${H1}`]: { kind: 'not-found' } } }
     const unavailable = (session: Session) => {
       const { available } = pairOf(session.getView()).view
@@ -419,11 +436,12 @@ describe('writing the URL', () => {
         link({ commit: H3, base: H2 }),
         WORLD,
         (session) => {
-          session.selectRow(2)
+          session.selectNew(H3)
           session.selectOld(H2)
+          session.selectOld(H3)
         },
       ],
-      [link({ commit: H3, base: H1 }), gone, (session) => session.selectRow(0)],
+      [link({ commit: H3, base: H1 }), gone, (session) => session.selectNew(H1)],
       [
         PAIR,
         null,
@@ -459,10 +477,10 @@ describe('writing the URL', () => {
     }
   })
 
-  it('another row, old head or pull request drops the focus and the view in the same write, and opens the pull request named', async () => {
+  it('another new head, old head or pull request drops the focus and the view in the same write, and opens the pull request named', async () => {
     const page = rig(`${focusLink(N1, O1)}&view=new`)
     await page.settle(EARLIER_PUSH)
-    page.session.selectRow(1)
+    page.session.selectNew(H1)
     page.navigation.back()
     page.session.selectOld(H3)
     page.navigation.back()
@@ -518,7 +536,7 @@ describe('writing the URL', () => {
     const page = rig(link())
     await page.settle(WORLD)
     page.session.setToken('another-secret')
-    page.session.selectRow(1)
+    page.session.selectNew(H2)
     page.session.selectOld('none')
     await page.settle(WORLD)
     for (const entry of [...page.navigation.entries, ...page.navigation.writes.map((write) => write.search)]) {
@@ -533,7 +551,7 @@ describe('Back and Forward', () => {
     const page = rig(link())
     await page.settle(LATER_PUSH)
     const choices = [
-      () => page.session.selectRow(1),
+      () => page.session.selectNew(H2),
       () => page.session.selectView('new'),
       () => page.session.selectView('old'),
       () => page.session.selectCommit(1),
@@ -613,21 +631,21 @@ describe('a superseded selection', () => {
       return { page, left: checks, answer: () => checks.forEach((made) => late(made, { b1: B1, h1: O1, b2: B2, h2: N1 })) }
     }
     const scenarios: Record<string, () => Promise<{ page: Rig; left: Call[]; answer(): void }>> = {
-      'a version under another row': async () => {
+      'a version under another pair': async () => {
         const page = rig(PAIR)
         await page.flush()
         page.open('cached')[0].resolve(null)
         page.open('pull')[0].resolve(WORLD.snapshot)
         await page.flush()
         const forH1 = page.open('version').find((made) => made.what === `${TIP}...${H1}`)!
-        page.session.selectRow(2)
+        page.session.selectOld(H2)
         await page.flush()
         return { page, left: [forH1], answer: () => forH1.resolve({ ...found(B1), meta: meta() }) }
       },
       'a comparison under another old head': async () => {
         const page = rig(PAIR)
         await page.settle({ ...WORLD, rows: [] })
-        page.session.selectRow(2)
+        page.session.selectOld(H2)
         const running = await upToCompare(page)
         expect(pairOf(page.session.getView()).result).toEqual({ state: 'loading', listings: 0, partial: null })
         page.session.selectOld(H1)
@@ -673,7 +691,7 @@ describe('a superseded selection', () => {
     }
     await untilCompare()
     const [first] = page.open('compare')
-    page.session.selectRow(2)
+    page.session.selectOld(H2)
     await untilCompare()
     page.navigation.back()
     await untilCompare()
@@ -893,7 +911,7 @@ describe('a new token', () => {
     pair.open('cached')[0].resolve(WORLD.snapshot)
     await refuseAll(pair)
     expect(pairOf(pair.session.getView()).old).toMatchObject({ state: 'failed', failure: { kind: 'unauthorized' } })
-    pair.session.selectRow(2)
+    pair.session.selectOld(H2)
     await refuseAll(pair)
     pair.session.setToken('fresh')
     await pair.settle(WORLD)
@@ -1122,7 +1140,7 @@ describe('dispose', () => {
     running.observer?.walked?.(4)
     running.reject(gitHubError({ kind: 'rate-limited', resetAt: page.timers.now() + 10 }))
     page.navigation.back()
-    page.session.selectRow(0)
+    page.session.selectNew(H1)
     page.session.retry()
     page.timers.advanceTo(page.timers.now() + 10_000)
     await page.flush()
@@ -1189,14 +1207,14 @@ describe('what a file of the list asks for', () => {
     expect(fullOf(page)).toEqual({ 'a.txt': { state: 'ready', row: identicalRow('a.txt') } })
   })
 
-  it('a view or a row in full asked for ends with the sides: another row, old head, commit or pull request stops it, and Back does not ask again', async () => {
+  it('a view or a row in full asked for ends with the sides: another new head, old head, commit or pull request stops it, and Back does not ask again', async () => {
     const world: World = { ...EARLIER_PUSH, rows: [identicalRow('a.txt')] }
     const asks = [
       { what: NEW_VIEW, ask: (page: Rig) => page.session.loadView('new'), shown: (page: Rig) => viewsOf(page).new },
       { what: `${WHOLE} a.txt`, ask: (page: Rig) => page.session.loadRowInFull('interdiff', 'a.txt'), shown: (page: Rig) => fullOf(page)?.['a.txt'] ?? null },
     ]
     const leaves = [
-      (page: Rig) => page.session.selectRow(1),
+      (page: Rig) => page.session.selectNew(H1),
       (page: Rig) => page.session.selectOld(H3),
       (page: Rig) => page.session.selectCommit(0),
       (page: Rig) => void page.session.openPullRequest(OTHER_PR),
@@ -1338,7 +1356,7 @@ const WORLDS: Readonly<Record<string, World>> = {
 function act(page: Rig, pick: () => number): void {
   const heads = [H1, H2, H3, sha('7')] as const
   const actions: (() => void)[] = [
-    () => page.session.selectRow(Math.floor(pick() * 4)),
+    () => page.session.selectNew(heads[Math.floor(pick() * heads.length)]),
     () => page.session.selectOld(pick() < 0.3 ? 'none' : heads[Math.floor(pick() * heads.length)]),
     () => page.session.openPullRequest(pick() < 0.5 ? pullRequestUrl(PR) : OTHER_PR),
     () => page.session.openPullRequest('not a pull request'),
@@ -1514,7 +1532,7 @@ function violations(page: Rig): string[] {
 describe('whatever happens, in any order', () => {
   it('the page shows only what its URL names, loading means a request runs, only a choice adds an entry, and one pass of reconcile leaves nothing to do', async () => {
     const reached = new Set<string>()
-    for (let seed = 1; seed <= 300; seed++) {
+    for (let seed = 1; seed <= 400; seed++) {
       const pick = random(seed)
       // With H3 as the old head the list has a dropped line: the commit H3 added.
       const page = rig(pick() < 0.5 ? link() : link({ commit: H2, base: [H1, H3, 'none'][Math.floor(pick() * 3)] }))

@@ -40,7 +40,7 @@ import type {
   UnknownWhy,
 } from '../../core/types.ts'
 import type { EpochMs } from '../../github/types.ts'
-import type { CandidateTip, HeadChoice, HeadRow, HistoryNote, Separator } from '../../history/types.ts'
+import type { CandidateTip, HeadRow, HistoryNote, Separator } from '../../history/types.ts'
 import type {
   CommitCheck,
   CommitsView,
@@ -52,7 +52,7 @@ import type {
   VersionView,
   ViewName,
 } from '../types.ts'
-import type { LineEnding, Words } from './format.ts'
+import type { LineEnding, SideName, Words } from './format.ts'
 import { GAP, formatBytes, formatClock, octalMode, plural, roleLabel, roleSide, shortSha, unreachable } from './format.ts'
 
 export { FOCUSED, WHOLE, ownDiff } from './format.ts'
@@ -303,14 +303,9 @@ export function tipSourceText(source: CandidateTip['source']): string {
   }
 }
 
-/// The two reasons a head can have no base.
-const NO_BASE_WHY = 'the commit is no longer on GitHub, or shares no history with the target branch'
-
-/// Why a head has no base. `head` is the selection's SHA for that side.
-export function unavailableText(head: CommitSha | null): string {
-  const named = head === null ? 'this commit' : shortSha(head)
-  return `No base found for ${named}: ${NO_BASE_WHY}`
-}
+/// A head that has no base, and the two reasons it can have none.
+export const NO_BASE = 'no base found'
+export const NO_BASE_WHY = 'the commit is no longer on GitHub, or shares no history with the target branch'
 
 type BasedVersion = Extract<VersionView, { state: 'based' }>
 
@@ -332,21 +327,21 @@ export function tipText(tip: CandidateTip): string {
   return `target tip ${shortSha(tip.sha)}: ${tipSourceText(tip.source)}`
 }
 
-/// One side of the header in words. `head` is the selection's SHA for that
-/// side, or null where the old side is 'none'. A 'based' version reads
-/// "3 commits on base abc1234; 12 behind target (target tip def5678: a force
-/// push of the target branch)"; the page prints the same from its parts. A
-/// failed one reads "not loaded": why is said once, by a failure notice.
-export function versionText(view: VersionView, head: CommitSha | null): string {
+/// What is known of one side, after its head on the old or new line. A
+/// 'based' version reads "3 commits on base abc1234; 12 behind target
+/// (target tip def5678: a force push of the target branch)"; the page prints
+/// the same from its parts. A failed one reads "not loaded": why is said
+/// once, by a failure notice.
+export function versionText(view: VersionView): string {
   switch (view.state) {
     case 'empty':
-      return 'no old version'
+      return 'no old push'
     case 'resolving':
       return 'finding the base'
     case 'failed':
       return NOT_LOADED
     case 'unavailable':
-      return unavailableText(head)
+      return `${NO_BASE}: ${NO_BASE_WHY}`
     case 'based':
       return `${ownCommitsText(view)} ${shortSha(view.version.base)}; ${behindText(view)} (${tipText(view.tip)})`
     default:
@@ -354,19 +349,16 @@ export function versionText(view: VersionView, head: CommitSha | null): string {
   }
 }
 
-/// The first line under the title of the comparison: what the choice of
-/// the old version is for.
-export const OLD_CHOICE_USE =
-  'Set old to the push you last reviewed to see what changed since, or none for the full diff.'
-
-/// Under `OLD_CHOICE_USE`: how the interdiff is made. It speaks of the
-/// whole pushes, with or without a focus. `branch` is the branch the pull
-/// request merges into; the page sets it apart (`{ branch }`) and explains
-/// it with `BRANCH_MEANS`. Null names it in words.
-export function methodText(branch: string | null): readonly (string | { readonly branch: string })[] {
-  const made = "The interdiff rebases the old push onto the new push's base, then diffs the result with the new push."
-  if (branch === null) return [`${made} Changes that reached the base branch in between are left out.`]
-  return [`${made} Changes that reached `, { branch }, ' in between are left out.']
+/// Under the old and new lines: how the interdiff is made, which is why the
+/// old push is worth choosing. It speaks of the whole pushes, with or without
+/// a focus. `branch` is the branch the pull request merges into; the page
+/// sets it apart (`{ branch }`) and explains it with `BRANCH_MEANS`.
+export function methodText(branch: string): readonly (string | { readonly branch: string })[] {
+  return [
+    "The interdiff rebases the old push onto the new push's base, then diffs the result with the new push. Changes that reached ",
+    { branch },
+    ' in between are left out.',
+  ]
 }
 
 /// On a file's path, which links to the file in the pull request on GitHub.
@@ -375,27 +367,31 @@ export const COMMENT_ON_GITHUB = 'Open this file in the pull request on GitHub, 
 /// Explains the branch name in `methodText`, to a reader who points at it.
 export const BRANCH_MEANS = 'the branch this pull request merges into'
 
-/// In place of `methodText` when the old side is 'none'. What is shown then is
-/// said by the line of the files.
-export const METHOD_NO_OLD = 'No old version selected.'
-
 // Every section has the same shape: its title, one line that says what it
-// holds and what a press does there, then its content. `methodText` is that
-// line for the comparison; the files of a focus say which commit they are of.
+// holds and what a press does there, then its content. The files of a focus
+// say which commit they are of.
 
-/// Under the title of the history.
-export const HISTORY_MEANS = "Every push to this pull request's branch, oldest first. Click one to compare it with the push before it."
+/// The marks of the push table's old and new columns. Each points into the
+/// span between the two pushes compared: on a side's push, and on a push
+/// the side can be set to.
+export const MARKS: Readonly<Record<SideName, { readonly chosen: string; readonly choosable: string }>> = {
+  old: { chosen: '▼', choosable: '▽' },
+  new: { chosen: '▲', choosable: '△' },
+}
+
+/// Under the title of the pushes.
+export const PUSHES_MEAN = `Every push to this pull request's branch, oldest first. Click ${MARKS.old.choosable} to make a push old and ${MARKS.new.choosable} to make it new; set old to the push you last reviewed to see what changed since.`
 
 /// Under the title of the commit list.
 export const COMMITS_MEAN =
-  'The commits each version adds to its base, old beside new. Click one to compare it alone and read its message.'
+  'The commits each push adds to its base, old beside new. Click one to compare it alone and read its message.'
 
 /// Faint, in the screen of room under the files that keeps the page still
 /// when they get shorter.
 export const ROOM_LEFT_BLANK = 'This space is intentionally left blank.'
 
 /// Under the title of the files, when the whole versions are compared with each other.
-export const FILES_MEAN = 'Every file either version touches. What differs is drawn; the rest is listed as unchanged.'
+export const FILES_MEAN = 'Every file either push touches. What differs is drawn; the rest is listed as unchanged.'
 
 /// Under the title of the files of whole versions, by the diff they show.
 export function filesMean(view: ViewName): string {
@@ -403,9 +399,9 @@ export function filesMean(view: ViewName): string {
     case 'interdiff':
       return FILES_MEAN
     case 'new':
-      return "The new version's own diff against its base."
+      return "The new push's own diff against its base."
     case 'old':
-      return "The old version's own diff against its base."
+      return "The old push's own diff against its base."
     default:
       return unreachable(view, FILES_MEAN)
   }
@@ -425,11 +421,11 @@ function focusCommit(commit: ReadyFocus['new']): string {
 export function focusTitle(focus: ReadyFocus, view: ViewName): string {
   switch (view) {
     case 'interdiff':
-      return `Only commit ${focusCommit(focus.new)}, against ${focusCommit(focus.old)} of the old version`
+      return `Only commit ${focusCommit(focus.new)}, against ${focusCommit(focus.old)} of the old push`
     case 'new':
       return `Only commit ${focusCommit(focus.new)}:`
     case 'old':
-      return `Only commit ${focusCommit(focus.old)} of the old version:`
+      return `Only commit ${focusCommit(focus.old)} of the old push:`
     default:
       return unreachable(view, 'Only one commit.')
   }
@@ -519,12 +515,12 @@ export const FOCUS_PENDING = 'Finding the commit to compare alone.'
 /// not one to compare alone. `text` is printed as given.
 export function focusUnusableText(focus: UnusableFocus): string {
   const named = `The address names "${focus.text}" as the commit to compare alone (${focus.param}=), which`
-  const version = focus.param === 'only' ? 'new' : 'old'
+  const side = focus.param === 'only' ? 'new' : 'old'
   switch (focus.why) {
     case 'not-a-sha':
       return `${named} is not a full commit SHA of 40 hex digits. Nothing is compared.`
     case 'not-in-version':
-      return `${named} is not one of the ${version} version's commits. Nothing is compared.`
+      return `${named} is not one of the ${side} push's commits. Nothing is compared.`
     case 'no-parent':
       return `${named} has no parent to compare it from. Nothing is compared.`
     default:
@@ -542,7 +538,7 @@ export const CHECK_EACH_COMMIT = 'check each commit'
 export const COMPARE_COMMIT_ALONE = 'show this commit alone, with its full message'
 
 /// What pressing the focused line does.
-export const COMPARE_WHOLE_VERSIONS = 'show the whole versions again'
+export const COMPARE_WHOLE_PUSHES = 'show the whole pushes again'
 
 /// The files compared so far and the files in all.
 export function progressOf(partial: PartialRows): { readonly done: number; readonly total: number } {
@@ -566,7 +562,7 @@ export function resultText(result: ResultView, words: Words): string {
     case 'pending':
       return 'Not compared yet'
     case 'blocked':
-      return 'Not compared: a version above could not be resolved'
+      return 'Not compared: a push above could not be resolved'
     case 'loading':
       return result.partial === null
         ? `Listing files: ${plural(result.listings, 'directory', 'directories')} read`
@@ -602,13 +598,13 @@ export function unloadedRowText(state: 'loading' | 'failed'): string {
 export function commitsText(view: CommitsView): string | null {
   switch (view.state) {
     case 'pending':
-      return "Waiting for each version's base"
+      return "Waiting for each push's base"
     case 'loading':
       return 'Loading the commits'
     case 'failed':
       return 'Commit list not loaded'
     case 'ready':
-      return view.pairs.length === 0 ? 'Neither version has commits of its own' : null
+      return view.pairs.length === 0 ? 'Neither push has commits of its own' : null
     default:
       return unreachable(view, null)
   }
@@ -619,8 +615,8 @@ export function commitsText(view: CommitsView): string | null {
 /// (`CommitsView` 'ready', `unlisted`). Null when it lists them all.
 export function unlistedCommitsText(unlisted: { readonly old: number; readonly new: number }): string | null {
   const parts = [
-    ...(unlisted.old > 0 ? [`${unlisted.old} of the old version`] : []),
-    ...(unlisted.new > 0 ? [`${unlisted.new} of the new version`] : []),
+    ...(unlisted.old > 0 ? [`${unlisted.old} of the old push`] : []),
+    ...(unlisted.new > 0 ? [`${unlisted.new} of the new push`] : []),
   ]
   return parts.length === 0 ? null : `Older commits not listed: ${parts.join(', ')}`
 }
@@ -771,7 +767,7 @@ export const REWRITTEN_MEANS =
   "the old commit's author and author date under another commit id: rebased or amended. Its own change is not checked yet"
 
 /// What "same tree" means.
-export const SAME_TREE_MEANS = 'the files at this commit are the same in both versions'
+export const SAME_TREE_MEANS = 'the files at this commit are the same in both pushes'
 
 /// A word of the commit list's notes, with what it means.
 export interface LegendEntry {
@@ -946,7 +942,7 @@ export function renamesNotFollowedText(
 ): string | null {
   const { renamesFollowed: own, upstreamRenamesFollowed: third } = comparison
   if (own && third) return null
-  const sides = words.own === null ? `the ${words.side}s` : `the ${words.own} ${words.side}`
+  const sides = words.own === null ? `the ${words.sides}` : `the ${words.own} ${words.side}`
   const whose = own ? ` made ${words.thirdBy}` : third ? ` made by ${sides}` : ''
   return `Renames${whose} not followed: GitHub's list of changed files is incomplete, so a renamed file is compared as two files`
 }
@@ -977,7 +973,7 @@ export function verdictText(summary: Summary, commits: Readonly<Record<CommitRol
     case 'equal':
       if (!allIdentical) return null
       if (commits.b1 === commits.h1) return `The ${words.own ?? 'new'} ${words.side} changes nothing against its ${words.base}`
-      return commits.b1 !== commits.b2 ? 'Pure rebase: no differences' : `No differences: both ${words.side}s ${words.same}`
+      return commits.b1 !== commits.b2 ? 'Pure rebase: no differences' : `No differences: both ${words.sides} ${words.same}`
     case 'equal-where-compared':
       return counts.changed === 0 && counts.conflict === 0 && notCompared > 0
         ? 'Nothing differs in the files that were compared'
@@ -1246,23 +1242,26 @@ export function rowKindText(kind: HeadRow['kind']): string {
 /// On a history row that has no commit to select.
 export const DISABLED_ROW = 'commit no longer on GitHub'
 
-/// On a history row that cannot be selected: without a commit, or with one
-/// that has no base, for the reasons `unavailableText` gives.
+/// On a push that cannot be chosen: without a commit, or with one that has
+/// no base, for the reasons `NO_BASE_WHY` gives.
 export function disabledRowText(hasCommit: boolean): string {
-  return hasCommit ? `no base found: ${NO_BASE_WHY}` : DISABLED_ROW
+  return hasCommit ? NO_BASE : DISABLED_ROW
 }
 
-/// On a selected head that is no row of the history (`HeadChoice.row` null).
+/// On a selected head that is no push of the history (`HeadChoice.row` null).
 export const OUTSIDE_HISTORY = 'outside the push history'
 
-/// The old side's choice that is not a head (`selectOld('none')`).
-export const NO_OLD_VERSION = 'none (plain diff)'
+/// The old side that is no push (`selectOld('none')`), on the first line of
+/// the push table and on the old line, and what it shows.
+export const NONE = 'none'
+export const NONE_MEANS = 'full diff of the new push'
 
-/// Names the control that picks the old version, for a reader who cannot see
-/// that it stands on the old version's line.
-export const OLD_VERSION_CHOICE = 'old version'
+/// What a press on a mark in the old or new column does, for a reader who points at it.
+export const SET_OLD = 'set old to this push'
+export const SET_NEW = 'set new to this push'
+export const SET_OLD_NONE = 'set old to none'
 
-/// The two versions as the header names them, and as the history marks their rows.
+/// The two sides as the push table heads its mark columns, and as the lines under it name them.
 export const OLD = 'old'
 export const NEW = 'new'
 
@@ -1293,17 +1292,11 @@ export function separatorText(separator: Separator): string {
   }
 }
 
-/// A head in the old version's select and in the header: its short SHA, marked
-/// when it is no row of the history.
-export function headChoiceText(choice: HeadChoice): string {
-  return choice.row === null ? `${shortSha(choice.sha)} (${OUTSIDE_HISTORY})` : shortSha(choice.sha)
-}
-
 /// For `ComparisonView` 'unnamed': the address names a head that is not a
 /// full SHA. `text` is printed as given.
 export function unnamedText(param: 'commit' | 'base', text: string): string {
   const head = param === 'commit' ? 'new' : 'old'
-  return `The address names "${text}" as the ${head} head (${param}=), which is not a full commit SHA of 40 hex digits. Nothing is compared; select a row of the history.`
+  return `The address names "${text}" as the ${head} head (${param}=), which is not a full commit SHA of 40 hex digits. Nothing is compared until you click a push.`
 }
 
 // ---------------------------------------------------------------------------

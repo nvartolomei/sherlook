@@ -70,7 +70,7 @@ import {
   withUrl,
   withViewAsked,
 } from './state.ts'
-import type { Failure, Session, SessionDeps, UrlState } from './types.ts'
+import type { Failure, HistoryRowView, Session, SessionDeps, UrlState } from './types.ts'
 import { formatLocation, parseLocation, parsePullRequestUrl, pullRequestUrl } from './url.ts'
 import { createDeriveView } from './view.ts'
 
@@ -315,6 +315,12 @@ export function createSession(deps: SessionDeps): Session {
     return url && resolution.kind === 'pull' && resolution.pair?.kind === 'named' ? { url, pair: resolution.pair } : null
   }
 
+  // The rows of the history as the page draws them, with what is enabled.
+  const shownRows = (): readonly HistoryRowView[] => {
+    const { pull } = deriveView(state)
+    return pull.kind === 'pull' ? (pull.history.shown?.rows ?? []) : []
+  }
+
   const stopListening = navigation.listen(() => update(withUrl(state, readUrl())))
   reconcile()
 
@@ -343,25 +349,29 @@ export function createSession(deps: SessionDeps): Session {
       settle()
       return true
     },
-    selectRow(index) {
-      const { pull } = deriveView(state)
-      if (pull.kind !== 'pull') return
-      const { shown } = pull.history
-      const row = shown?.rows[index]
-      if (!shown || !row?.enabled || row.row.sha === null) return
-      const { old } = deps.history.resolvePair(shown.history, { new: row.row.sha, old: null })
-      navigate('push', {
-        pull: { kind: 'pull', pr: pull.pr },
-        commit: { kind: 'sha', sha: row.row.sha },
-        base: old === 'none' ? { kind: 'none' } : { kind: 'sha', sha: old.sha },
-        ...WHOLE,
-      })
+    selectNew(sha) {
+      const shown = shownPair()
+      const rows = shownRows()
+      const at = rows.findLastIndex((view) => view.row.sha === sha)
+      if (!shown || at < 0 || !rows[at].enabled) return
+      const { old } = shown.pair.selection
+      const moved = old !== 'none' && old.row !== null && old.row >= at
+      const before = rows.slice(0, at).findLast((view) => view.enabled && view.row.sha !== sha)?.row.sha ?? null
+      const base: UrlState['base'] = !moved ? shown.url.base : before === null ? { kind: 'none' } : { kind: 'sha', sha: before }
+      navigate('push', { ...shown.url, commit: { kind: 'sha', sha }, base, ...WHOLE })
       settle()
     },
     selectOld(old) {
       const shown = shownPair()
       if (!shown) return
-      navigate('push', { ...shown.url, base: old === 'none' ? { kind: 'none' } : { kind: 'sha', sha: old }, ...WHOLE })
+      const rows = shownRows()
+      const at = old === 'none' ? -1 : rows.findLastIndex((view) => view.row.sha === old)
+      const { new: next } = shown.pair.selection
+      const moved = at >= 0 && next.row !== null && next.row <= at
+      const after = moved ? (rows.slice(at + 1).find((view) => view.enabled && view.row.sha !== old)?.row.sha ?? null) : null
+      if (moved && after === null) return
+      const commit: UrlState['commit'] = after === null ? shown.url.commit : { kind: 'sha', sha: after }
+      navigate('push', { ...shown.url, commit, base: old === 'none' ? { kind: 'none' } : { kind: 'sha', sha: old }, ...WHOLE })
       settle()
     },
     selectCommit(index) {

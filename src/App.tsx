@@ -13,10 +13,13 @@ import type {
 } from './app/types.ts'
 import { ComparisonSection } from './app/components/ComparisonSection.tsx'
 import EntryForm from './app/components/EntryForm.tsx'
-import HistoryTable from './app/components/HistoryTable.tsx'
+import { PageNav } from './app/components/PageNav.tsx'
+import PushesSection from './app/components/PushesSection.tsx'
 import RecentList from './app/components/RecentList.tsx'
+import { listsCommits, sectionsOf } from './app/components/sections.ts'
 import { unreachable } from './app/components/format.ts'
-import { NEEDS_TOKEN, failureText } from './app/components/text.ts'
+import { NEEDS_TOKEN, commitsFailure, failureText, printedOnce } from './app/components/text.ts'
+import type { FailedPart } from './app/components/text.ts'
 
 function documentTitle(pull: PullView): string {
   if (pull.kind !== 'pull') return 'sherlook'
@@ -51,6 +54,23 @@ function comparisonFailures(comparison: ComparisonView | null): readonly (Failur
   return [comparison.old, comparison.new, comparison.result, commits, ...checks].map(failureOf)
 }
 
+/// Which parts of the pair print their failure. A failure that several parts
+/// share is printed by the first of them in page order, the pull request's
+/// own fetch first; the others say only that they are not loaded.
+function printing(pull: PullView, hasToken: boolean): { old: boolean; new: boolean; list: boolean; result: boolean } {
+  const comparison = pull.kind === 'pull' ? pull.comparison : null
+  if (pull.kind !== 'pull' || comparison === null || comparison.kind !== 'named') {
+    return { old: false, new: false, list: false, result: false }
+  }
+  const failed = (state: FetchState | VersionView | ResultView): FailedPart | null => (state.state === 'failed' ? state : null)
+  const list = listsCommits(comparison) ? commitsFailure(comparison.commits) : null
+  const [, old, next, listed, result] = printedOnce(
+    [failed(pull.history.fetch), failed(comparison.old), failed(comparison.new), list, failed(comparison.result)],
+    hasToken,
+  )
+  return { old, new: next, list: listed, result }
+}
+
 /// What stands beside the token field, and nowhere else on the page: a
 /// sentence when any request of the page waits for a token or was refused
 /// for the one it sent.
@@ -68,6 +88,7 @@ export default function App({ session }: { session: Session }): ReactNode {
   const view = useSyncExternalStore(session.subscribe, session.getView, session.getView)
   const pull = view.pull
   const url = fieldText(pull)
+  const prints = printing(pull, view.hasToken)
 
   return (
     <div className="app">
@@ -98,23 +119,30 @@ export default function App({ session }: { session: Session }): ReactNode {
 
       {pull.kind !== 'pull' && <RecentList recent={view.recent} onOpen={session.openPullRequest} />}
 
+      {pull.kind === 'pull' && <PageNav sections={sectionsOf(pull.comparison)} />}
+
       {pull.kind === 'pull' && (
-        <HistoryTable
+        <PushesSection
+          pr={pull.pr}
           history={pull.history}
+          comparison={pull.comparison}
           hasToken={view.hasToken}
-          onSelectRow={session.selectRow}
+          printOld={prints.old}
+          printNew={prints.new}
+          onSelectNew={session.selectNew}
+          onSelectOld={session.selectOld}
           onRetry={session.retry}
         />
       )}
 
-      {pull.kind === 'pull' && pull.comparison !== null && (
+      {pull.kind === 'pull' && pull.comparison?.kind === 'named' && (
         <ComparisonSection
-          key={`${pull.url} ${pull.comparison.kind === 'named' ? pull.comparison.key : ''}`}
+          key={`${pull.url} ${pull.comparison.key}`}
           pr={pull.pr}
           comparison={pull.comparison}
-          baseBranch={pull.history.shown?.snapshot.baseRefName}
           hasToken={view.hasToken}
-          onSelectOld={session.selectOld}
+          printList={prints.list}
+          printResult={prints.result}
           onSelectCommit={session.selectCommit}
           onSelectView={session.selectView}
           onLoadView={session.loadView}

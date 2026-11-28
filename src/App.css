@@ -20,8 +20,23 @@
   /* The header of a file shown in another view than the default. Solid, as
      a header stuck to the top must hide the lines under it. */
   --bg-own-view: color-mix(in srgb, var(--color-hunk) 10%, var(--bg));
+  /* The pushes compared and the lines between them in the push table, in
+     the purple of a file header shown in its own view. */
+  --bg-span: color-mix(in srgb, var(--color-hunk) 5%, var(--bg));
+  --bg-span-end: var(--bg-own-view);
   /* The one line a file shows in a view that has no diff of it. */
   --row-note-height: calc(var(--font-sm) * 1.4 + 2 * 6px);
+  --rows-max: 1200px;
+  /* Its 8% is of the screen's width only where a percentage is: the body's
+     padding and the fixed nav. */
+  --nav-width: clamp(96px, 8%, 160px);
+  --nav-gap: 32px;
+  --nav-gap-max: 96px;
+  /* The strip at the screen's left edge that the nav and its gap take. */
+  --nav-room: calc(var(--page-pad) + var(--nav-width) + var(--nav-gap));
+  --glass: color-mix(in srgb, var(--bg) 80%, transparent);
+  --glass-edge: color-mix(in srgb, var(--text) 12%, transparent);
+  --glass-shadow: 0 4px 16px rgb(0 0 0 / 0.16);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -39,6 +54,7 @@
     --bg-del: #2d1619;
     --color-conflict: #d29922;
     --bg-conflict: #2b2410;
+    --glass-shadow: 0 4px 16px rgb(0 0 0 / 0.5);
   }
 
   .logo {
@@ -75,6 +91,21 @@ body {
   /* 100cqw below the body is the page's width between its paddings. Unlike the
      viewport's width it leaves out a scrollbar that takes room. */
   container-type: inline-size;
+}
+
+/* With the nav beside it, the page stays centred while the rows clear the
+   nav's strip; on a narrower screen it moves right just enough, and when
+   that is not enough it fills the rest of the screen. 100% is the screen's
+   width without a scrollbar. 920px fits the nav beside a whole column:
+   --nav-room + 720px + 2 * --page-pad. */
+@media (width >= 920px) {
+  body:has(.page-nav) {
+    padding-left: clamp(
+      var(--page-pad),
+      2 * var(--nav-room) + var(--rows-max) + var(--page-pad) - 100%,
+      var(--nav-room) + var(--page-pad)
+    );
+  }
 }
 
 .app {
@@ -145,6 +176,24 @@ button {
   cursor: pointer;
 }
 
+/* iOS zooms the page when a text field under 16px gets focus, and when a
+   control is tapped twice quickly. */
+@media (pointer: coarse) {
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+
+a,
+button,
+input,
+select,
+label {
+  touch-action: manipulation;
+}
+
 .section {
   margin-bottom: 24px;
 }
@@ -199,7 +248,6 @@ button {
   border-collapse: collapse;
   margin-top: 4px;
   width: 100%;
-  user-select: none;
 }
 
 .timeline th {
@@ -229,26 +277,59 @@ button {
   font-weight: bold;
 }
 
-.timeline .label {
-  text-align: right;
+/* The old and new columns. A mark's button fills its cell. */
+.timeline .side {
+  padding: 0;
+  text-align: center;
 }
 
-.timeline .clickable {
+.timeline th.side {
+  padding-right: 8px;
+}
+
+/* Room between the two columns that choose and the pushes they choose from. */
+.timeline td.side-new,
+.timeline th.side-new {
+  padding-right: 16px;
+}
+
+.side-mark,
+.side-choice {
+  display: block;
+  width: 100%;
+  padding: 2px 8px 2px 0;
+}
+
+.side-mark {
+  color: var(--color-hunk);
+}
+
+.side-choice {
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--text-dim);
+  opacity: 0.4;
   cursor: pointer;
 }
 
-.timeline .clickable:hover td {
-  background: var(--bg-hover);
+.side-choice:hover {
+  color: var(--text);
+  opacity: 1;
+}
+
+.side-choice[aria-pressed='true'] {
+  color: var(--color-hunk);
+  opacity: 1;
+}
+
+.timeline .in-span td {
+  background: var(--bg-span);
 }
 
 .timeline .selected td,
 .timeline .selected-old td {
-  background: var(--bg-hover);
-}
-
-.timeline .selected .label {
-  color: var(--text);
-  font-weight: bold;
+  background: var(--bg-span-end);
 }
 
 .timeline .disabled td {
@@ -257,6 +338,11 @@ button {
 
 .timeline .disabled .commit {
   font-weight: normal;
+}
+
+.timeline .none-line td,
+.timeline .outside td {
+  color: var(--text-dim);
 }
 
 .timeline .separator td {
@@ -374,11 +460,6 @@ button {
   transition: width 0.2s linear;
 }
 
-.commit-list,
-.files {
-  margin-top: 20px;
-}
-
 /* A screen of room under the files: when a press makes them shorter (a
    file collapsing to one line, another view, another commit), the browser
    need not pull the page down to fill the window, so what is under the
@@ -409,7 +490,12 @@ button {
   grid-template-columns: auto auto minmax(0, 1fr);
   align-items: baseline;
   gap: 4px 10px;
-  margin-bottom: 8px;
+  margin: 8px 0;
+}
+
+.pair-error {
+  margin-top: 8px;
+  font-size: var(--font-sm);
 }
 
 .version-line {
@@ -418,12 +504,6 @@ button {
 
 .version-name {
   font-weight: bold;
-}
-
-.old-select {
-  font-size: var(--font-sm);
-  padding: 1px 4px;
-  max-width: 100%;
 }
 
 .version-head,
@@ -602,9 +682,9 @@ button {
   color: var(--color-conflict);
 }
 
-/* A row is as wide as the page, up to 1200px, and centred on it. */
+/* A row is as wide as the page, up to --rows-max, and centred on it. */
 .file-row {
-  --row-width: min(100cqw + 2 * var(--page-pad), 1200px);
+  --row-width: min(100cqw + 2 * var(--page-pad), var(--rows-max));
   border: 1px solid var(--border);
   width: var(--row-width);
   margin-left: calc(50% - var(--row-width) / 2);
@@ -1108,7 +1188,7 @@ button {
   color: var(--color-del);
 }
 
-.history-head,
+.pushes-head,
 .commit-head,
 .files-head {
   display: flex;
@@ -1118,13 +1198,13 @@ button {
   margin-bottom: 8px;
 }
 
-.history-head + .section-note,
+.pushes-head + .section-note,
 .commit-head + .section-note,
 .files-head + .section-note {
   margin-top: -4px;
 }
 
-.history-head h2,
+.pushes-head h2,
 .commit-head h2,
 .files-head h2 {
   margin-bottom: 0;
@@ -1171,8 +1251,8 @@ button {
   opacity: 0.5;
 }
 
-.history-head .failure,
-.history-head .history-state,
+.pushes-head .failure,
+.pushes-head .pushes-state,
 .commit-head .failure {
   margin: 0;
   font-size: var(--font-sm);
@@ -1296,4 +1376,150 @@ button {
   padding-top: 48px;
   font-size: var(--font-sm);
   color: var(--text-dim);
+}
+
+/* A section the nav jumps to has as much room above its heading as under it. */
+:is(#pushes, #commits, #files) {
+  scroll-margin-top: 8px;
+}
+
+.page-nav-list {
+  list-style: none;
+  font-size: var(--font-sm);
+}
+
+.page-nav-link {
+  --py: 3px;
+  --mark: 2px;
+  position: relative;
+  display: block;
+  padding: var(--py) 12px var(--py) calc(var(--mark) + 12px);
+  color: var(--text-dim);
+  text-decoration: none;
+}
+
+.page-nav-link:hover,
+.page-nav-link[aria-current] {
+  color: var(--text);
+}
+
+.page-nav-link:hover {
+  text-decoration: underline;
+}
+
+/* A dash before the section being read, centred on its line. */
+.page-nav-link[aria-current]::before {
+  content: '';
+  position: absolute;
+  top: calc(var(--py) + 0.7em - 1px);
+  left: var(--mark);
+  width: 7px;
+  height: 2px;
+  border-radius: 1px;
+  background: currentColor;
+}
+
+/* Beside the rows' left edge, halfway between it and the screen's while the
+   gap is under --nav-gap-max, so that on a wide screen the nav stays with
+   the page; at the screen's edge once the page has moved right. --free is
+   the room left of the rows less the nav. */
+@media (width >= 920px) {
+  .page-nav-button {
+    display: none;
+  }
+
+  .page-nav-list {
+    --free: calc(50% - var(--rows-max) / 2 - var(--nav-width));
+    position: fixed;
+    top: 50%;
+    left: max(var(--page-pad), var(--free) - clamp(var(--nav-gap), var(--free) / 2, var(--nav-gap-max)));
+    width: var(--nav-width);
+    transform: translateY(-50%);
+  }
+}
+
+/* A button at the bottom right; the list opens above it, over the page. */
+@media (width < 920px) {
+  .page-nav-button {
+    position: fixed;
+    z-index: 3;
+    right: 12px;
+    bottom: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 52px;
+    height: 40px;
+    padding: 0;
+    border: 1px solid var(--glass-edge);
+    border-radius: 20px;
+    background: var(--glass);
+    backdrop-filter: blur(4px) saturate(1.4);
+    box-shadow: var(--glass-shadow);
+  }
+
+  .page-nav[data-open] .page-nav-button {
+    border-color: var(--text-dim);
+  }
+
+  /* Three bars, flush right, the middle one in the text colour. */
+  .page-nav-button::before {
+    content: '';
+    width: 16px;
+    height: 12px;
+    background:
+      linear-gradient(var(--text-dim) 0 0) 100% 0 / 16px 2px no-repeat,
+      linear-gradient(var(--text) 0 0) 100% 50% / 10px 2px no-repeat,
+      linear-gradient(var(--text-dim) 0 0) 100% 100% / 6px 2px no-repeat;
+  }
+
+  .page-nav-list {
+    position: fixed;
+    z-index: 3;
+    right: 12px;
+    bottom: 60px;
+    min-width: 160px;
+    padding: 8px 0;
+    border: 1px solid var(--glass-edge);
+    border-radius: 12px;
+    background: var(--glass);
+    backdrop-filter: blur(6px) saturate(1.4);
+    box-shadow: var(--glass-shadow);
+    font-size: 14px;
+    opacity: 0;
+    visibility: hidden;
+    transform: scale(0.96);
+    transform-origin: 100% 100%;
+    transition:
+      opacity 0.12s ease,
+      transform 0.12s ease,
+      visibility 0s linear 0.12s;
+  }
+
+  .page-nav[data-open] .page-nav-list {
+    opacity: 1;
+    visibility: visible;
+    transform: none;
+    transition-delay: 0s;
+  }
+
+  .page-nav-link {
+    --py: 5px;
+    --mark: 10px;
+  }
+
+  /* Over the page while the list is open: a click outside the list closes it. */
+  .page-nav[data-open]::before {
+    content: '';
+    position: fixed;
+    z-index: 2;
+    inset: 0;
+  }
+}
+
+@media (width < 920px) and (prefers-reduced-motion: reduce) {
+  .page-nav-list {
+    transform: none;
+    transition: none;
+  }
 }

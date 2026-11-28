@@ -2,7 +2,9 @@ import { memo, useState, type ReactNode, type SyntheticEvent } from 'react'
 import { submitDrafts } from './entry.ts'
 import { INVALID_PULL_URL } from './text.ts'
 
-const FINE_GRAINED_TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new'
+// Repository access cannot be filled in from the URL; the reader picks it.
+// https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens#pre-filling-fine-grained-personal-access-token-details-using-url-parameters
+const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new?name=sherlook&contents=read&pull_requests=read'
 const CLASSIC_TOKEN_URL = 'https://github.com/settings/tokens/new?scopes=repo&description=sherlook'
 
 /// The token and pull request fields.
@@ -66,15 +68,17 @@ function EntryForm(props: EntryFormProps): ReactNode {
           </div>
         )}
         <div className="helper">
-          Public repositories: a{' '}
-          <a href={FINE_GRAINED_TOKEN_URL} target="_blank" rel="noreferrer" className="ext-link">
+          Use a read-only{' '}
+          <a href={TOKEN_URL} target="_blank" rel="noreferrer" className="ext-link">
             [fine-grained token]
-          </a>{' '}
-          with "Public Repositories (read-only)" access and no other permission. Private repositories: a{' '}
+          </a>
+          . For a private repository, pick its owner as resource owner and select the repository. If the owner isn't
+          listed, use a{' '}
           <a href={CLASSIC_TOKEN_URL} target="_blank" rel="noreferrer" className="ext-link">
             [classic token]
           </a>{' '}
-          with the <code>repo</code> scope. The token stays in this browser and is sent only to the GitHub API.
+          with the <code>repo</code> scope; it can also write. The token stays in this browser and goes only to the
+          GitHub API.
         </div>
       </div>
 

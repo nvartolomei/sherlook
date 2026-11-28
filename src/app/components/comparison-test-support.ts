@@ -202,10 +202,6 @@ export function namedView(result: ResultView, extra: Partial<NamedView> = {}): N
     key: 'key',
     sides: 'sides',
     selection: { new: { sha: FOUR.h2, row: 2 }, old: { sha: FOUR.h1, row: 1 } },
-    oldChoices: [
-      { sha: FOUR.h1, row: 1 },
-      { sha: sha('9'), row: 0 },
-    ],
     old: based(FOUR.b1, FOUR.h1),
     new: based(FOUR.b2, FOUR.h2),
     focus: null,

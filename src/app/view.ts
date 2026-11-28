@@ -6,7 +6,7 @@
 
 import type { CommitRole, CommitSha } from '../core/types.ts'
 import type { PullRequestSnapshot } from '../github/types.ts'
-import type { HeadChoice, PushHistory, Selection } from '../history/types.ts'
+import type { PushHistory, Selection } from '../history/types.ts'
 import type { ComparisonResolution, Derivers, FullRowResolution, HeadResolution, PairResolution, Resolution } from './needs.ts'
 import { READS, commitsOf, createResolver, failedMeta, resolveHead } from './needs.ts'
 import type { Loaded, State } from './state.ts'
@@ -241,22 +241,20 @@ function historyRows(
   selection: Selection | null,
 ): HistoryRowView[] {
   const oldSha = selection === null || selection.old === 'none' ? null : selection.old.sha
+  const enabled = (sha: CommitSha | null): sha is CommitSha => sha !== null && !unavailable.has(sha)
+  // A SHA's push is its last row; another SHA after it is somewhere to move the new head.
+  const followed = (sha: CommitSha) => {
+    const last = history.rows.findLastIndex((row) => row.sha === sha)
+    return history.rows.slice(last + 1).some((row) => enabled(row.sha) && row.sha !== sha)
+  }
   return history.rows.map((row) => ({
     row,
-    enabled: row.sha !== null && !unavailable.has(row.sha),
+    enabled: enabled(row.sha),
     isNew: row.sha !== null && row.sha === selection?.new.sha,
     isOld: row.sha !== null && row.sha === oldSha,
+    canBeNew: selection !== null && enabled(row.sha),
+    canBeOld: selection !== null && enabled(row.sha) && followed(row.sha),
   }))
-}
-
-function oldChoices(rows: readonly HistoryRowView[], selection: Selection): HeadChoice[] {
-  const lastRow = new Map<CommitSha, number>()
-  for (const { row, enabled } of rows) {
-    if (enabled && row.sha !== null && row.sha !== selection.new.sha) lastRow.set(row.sha, row.index)
-  }
-  const choices = [...lastRow].map(([sha, row]) => ({ sha, row })).sort((x, y) => x.row - y.row)
-  const { old } = selection
-  return old !== 'none' && old.row === null ? [...choices, { sha: old.sha, row: null }] : choices
 }
 
 // ---------------------------------------------------------------------------
@@ -274,7 +272,7 @@ export function createDeriveView(
   const keep = createKeeper()
   const unavailable = remember(unavailableHeads)
 
-  const comparisonView = (pair: PairResolution, rows: readonly HistoryRowView[]): ComparisonView => {
+  const comparisonView = (pair: PairResolution): ComparisonView => {
     if (pair.kind === 'unnamed') return keep('unnamed', pair)
     const { selection } = pair
     const old = keep('old', oldVersionView(pair), 3)
@@ -304,7 +302,6 @@ export function createDeriveView(
       key: `${selection.new.sha}:${selection.old === 'none' ? 'none' : selection.old.sha}`,
       sides: pair.sides,
       selection: keep('selection', selection, 2),
-      oldChoices: keep('oldChoices', oldChoices(rows, selection), 2),
       old,
       new: next,
       focus: keep('focus', pair.focus),
@@ -336,7 +333,7 @@ export function createDeriveView(
       shown: keep('shown', { snapshot: shown.snapshot, history: shown.history, from: shown.from, rows }),
       fetch,
     })
-    const comparison = comparisonView(pair, rows)
+    const comparison = comparisonView(pair)
     return keep('pull', { kind: 'pull', pr, url, history, comparison })
   }
 

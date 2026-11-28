@@ -179,7 +179,7 @@ describe('failures, each in its own place', () => {
 
     const other = settled(withUrl(gone, url(`&commit=${H2}&base=${H1}`)), world)
     expect(enabled(other)).toEqual([true, false, false, true])
-    expect(namedOf(view(other)).oldChoices).toEqual([{ sha: H1, row: 0 }])
+    expect(pullOf(view(other)).history.shown?.rows.map((row) => row.canBeOld)).toEqual([true, false, false, false])
     expect(namedOf(view(other)).result.state).toBe('ready')
 
     const unasked = settled(fresh(url(`&commit=${H2}&base=${H1}`)), world)
@@ -194,19 +194,17 @@ describe('the pair', () => {
     const state = settled(fresh(url('&commit=abc1234')), ONE_TIP)
     const pull = pullOf(view(state))
     expect(pull.comparison).toEqual({ kind: 'unnamed', param: 'commit', text: 'abc1234' })
-    expect(pull.history.shown?.rows.map((row) => [row.enabled, row.isNew, row.isOld])).toEqual([[true, false, false], [true, false, false]])
+    expect(pull.history.shown?.rows.map((row) => [row.enabled, row.isNew, row.isOld, row.canBeOld])).toEqual([[true, false, false, false], [true, false, false, false]])
     expect(pullOf(view(settled(fresh(url(`&commit=${H2}&base=main`)), ONE_TIP))).comparison).toEqual({ kind: 'unnamed', param: 'base', text: 'main' })
   })
 
-  it('marks every row of a head that occurs twice, and offers each other head once, at its last row', () => {
+  it('marks every row of a head that occurs twice, and offers every enabled row of another head as old', () => {
     const world: World = { snapshot: snapshot([H1, H2, H1, H3, null, H2]), ranges: { ...ONE_TIP.ranges, [range(T, H3)]: found(B1) } }
     const state = settled(fresh(), world)
-    expect(namedOf(view(state))).toMatchObject({
-      selection: { new: { sha: H2, row: 5 }, old: { sha: H3, row: 3 } },
-      oldChoices: [{ sha: H1, row: 2 }, { sha: H3, row: 3 }],
-    })
-    expect(pullOf(view(state)).history.shown?.rows.map((row) => `${row.isNew ? 'new' : ''}${row.isOld ? 'old' : ''}`)).toEqual([
-      '', 'new', '', 'old', '', 'new',
+    expect(namedOf(view(state)).selection).toEqual({ new: { sha: H2, row: 5 }, old: { sha: H3, row: 3 } })
+    const rows = pullOf(view(state)).history.shown?.rows ?? []
+    expect(rows.map((row) => `${row.isNew ? 'new' : ''}${row.isOld ? 'old' : ''}${row.canBeOld ? '+' : ''}`)).toEqual([
+      '+', 'new', '+', 'old+', '', 'new',
     ])
   })
 })
@@ -329,7 +327,7 @@ describe('a view', () => {
       for (const other of others) {
         expect(other.result.state).toBe('ready')
         expect(other.four).not.toEqual(interdiff.four)
-        for (const part of ['key', 'selection', 'oldChoices', 'old', 'new', 'focus', 'commits'] as const) {
+        for (const part of ['key', 'selection', 'old', 'new', 'focus', 'commits'] as const) {
           expect(other[part], part).toBe(interdiff[part])
         }
         expect(other.view.available, 'available').toEqual(interdiff.view.available)
@@ -655,7 +653,7 @@ describe('objects that did not change', () => {
     const after = view(comparisonRow(running, need.key, 0, identicalRow('a.txt')))
     expect(after).not.toBe(planning)
     expect(pullOf(after).history).toBe(pullOf(planning).history)
-    for (const part of ['selection', 'oldChoices', 'old', 'new', 'four', 'commits'] as const) {
+    for (const part of ['selection', 'old', 'new', 'four', 'commits'] as const) {
       expect(namedOf(after)[part], part).toBe(namedOf(planning)[part])
     }
     expect(namedOf(after).result).not.toBe(namedOf(planning).result)

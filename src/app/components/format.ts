@@ -46,11 +46,13 @@ export function plural(count: number, one: string, many: string = `${one}s`): st
 /// One of the two sides of a comparison, as the page names it.
 export type SideName = 'old' | 'new'
 
-/// The nouns of a comparison: whole versions or one commit of each, and
+/// The nouns of a comparison: whole pushes or one commit of each, and
 /// both sides or one side's own diff.
 export interface Words {
-  /// 'version' | 'commit'
+  /// 'push' | 'commit'
   readonly side: string
+  /// 'pushes' | 'commits'
+  readonly sides: string
   /// 'base' | 'parent'
   readonly base: string
   /// Where the lines under the new side come from: 'the target branch' | 'the new parent'
@@ -68,9 +70,10 @@ export interface Words {
   readonly own: SideName | null
 }
 
-/// The words for two whole versions.
+/// The words for two whole pushes.
 export const WHOLE: Words = {
-  side: 'version',
+  side: 'push',
+  sides: 'pushes',
   base: 'base',
   third: 'the target branch',
   thirdBy: 'by the target branch',
@@ -78,12 +81,13 @@ export const WHOLE: Words = {
   own: null,
 }
 
-/// The words for one commit of each version, compared alone. What changed
+/// The words for one commit of each push, compared alone. What changed
 /// under the old commit is everything between the two parents: the target
 /// branch's change and the pull request's earlier commits. No one side made
 /// it, so it is named by where it lies; its lines are the new parent's.
 export const FOCUSED: Words = {
   side: 'commit',
+  sides: 'commits',
   base: 'parent',
   third: 'the new parent',
   thirdBy: 'between the two parents',

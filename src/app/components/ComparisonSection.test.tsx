@@ -2,8 +2,7 @@ import { Fragment } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import type { Row, RowStatus } from '../../core/types.ts'
-import type { EpochMs } from '../../github/types.ts'
-import type { ComparisonView, FocusView, ResultView, ViewName } from '../types.ts'
+import type { FocusView, ResultView, ViewName } from '../types.ts'
 import { ComparisonSection, ComparisonSectionBody } from './ComparisonSection.tsx'
 import {
   FOUR,
@@ -29,48 +28,37 @@ import {
   removed,
   rowOf,
   rowViews,
-  sha,
   shownView,
   treeOf,
 } from './comparison-test-support.ts'
 import type { NamedView, TreeNode } from './comparison-test-support.ts'
 import { FileList } from './FileList.tsx'
 import { shortSha } from './format.ts'
+import { sectionsOf } from './sections.ts'
 import {
   ALL_COMMITS,
   ALL_FILES,
   FILES_MEAN,
   FOCUSED,
   FOCUS_PENDING,
-  METHOD_NO_OLD,
-  methodText,
   NEEDS_TOKEN,
-  NOT_LOADED,
   NO_FILES,
-  NO_OLD_VERSION,
-  OUTSIDE_HISTORY,
   renamesNotFollowedText,
   UNCHANGED_SO_FAR,
   WHOLE,
-  behindText,
+  commitsText,
   conflictsMean,
-  failureNotice,
   failureText,
   filesMean,
   filesTotalText,
   focusMethod,
   focusTitle,
   focusUnusableText,
-  ownCommitsText,
   refusalText,
   resultText,
   statusCounts,
-  tipText,
-  unavailableText,
-  unnamedText,
   upstreamShareText,
   verdictText,
-  versionText,
   viewTitle,
 } from './text.ts'
 
@@ -82,12 +70,11 @@ const SPINNER = 'class="spinner"'
 const UNCHANGED_COUNT = /\d+ (files? )?unchanged/
 const STATUSES: readonly RowStatus[] = ['identical', 'changed', 'conflict', 'not-compared']
 
-function draw(view: ComparisonView, hasToken = true): string {
+function draw(view: NamedView, hasToken = true): string {
   return renderToStaticMarkup(
     <ComparisonSection
       pr={PR}
       comparison={view}
-      onSelectOld={noop}
       onSelectCommit={noop}
       onSelectView={noop}
       onLoadView={noop}
@@ -96,12 +83,14 @@ function draw(view: ComparisonView, hasToken = true): string {
       onRetry={noop}
       onLoadLarge={noop}
       hasToken={hasToken}
+      printList
+      printResult
     />,
   )
 }
 
 /// The element that draws the result, as the section hands it its props.
-function resultElement(view: ComparisonView): TreeNode {
+function resultElement(view: NamedView): TreeNode {
   const section = treeOf(ComparisonSectionBody, {
     pr: PR,
     comparison: view,
@@ -113,6 +102,8 @@ function resultElement(view: ComparisonView): TreeNode {
     onRetry: noop,
     onLoadLarge: noop,
     hasToken: true,
+    printList: true,
+    printResult: true,
     stored: null,
     setStored: noop,
   })
@@ -129,7 +120,7 @@ const NEW_ONLY = shownView('new', ['new'])
 
 /// The part of the page under the "files" heading.
 function filesOf(markup: string): string {
-  return markup.slice(markup.indexOf('<section class="files"'))
+  return markup.slice(markup.indexOf('<section id="files"'))
 }
 
 /// The files under their title line: everything after the switch, whose three buttons are always there.
@@ -223,23 +214,6 @@ describe('the summary accounts for every file', () => {
     expect(plain).not.toContain('not followed')
     expect(plain).not.toContain('from the target branch<')
     expect(ready([rowOf('identical', 'a')])).not.toContain('files-lines')
-  })
-
-  it('names the four commits once each: the head and the base of each version, with its commits and its distance from the target', () => {
-    const view = namedView({ state: 'pending' })
-    const markup = draw(view)
-    const versions = markup.slice(markup.indexOf('class="versions"'), markup.indexOf('class="commit-list"'))
-    for (const version of [view.old, view.new]) {
-      if (version.state !== 'based') throw new Error('the fixture has two based versions')
-      expect(versions).toContain(`${escaped(ownCommitsText(version))} <a`)
-      expect(versions).toContain(`>${shortSha(version.version.base)}</a>`)
-      // The tip stands on the page under its count, where a keyboard and a touch screen reach it; not in a title.
-      expect(versions).toContain(`aria-expanded="false">${escaped(behindText(version))}</button><div class="line-fold-content version-tip dim" hidden="">${escaped(tipText(version.tip))}</div>`)
-    }
-    expect(versions).not.toContain('title=')
-    expect(versions).toContain(`<option value="${FOUR.h1}" selected="">${shortSha(FOUR.h1)}</option>`)
-    expect(versions).toContain(`>${shortSha(FOUR.h2)}</a>`)
-    for (const role of ['b1', 'b2', 'h2'] as const) expect(occurrences(versions, `>${shortSha(FOUR[role])}<`)).toBe(1)
   })
 
   it('explains what a conflict is once, and only in a comparison that has one', () => {
@@ -354,54 +328,7 @@ describe('a result that is not ready claims nothing', () => {
   })
 })
 
-describe('the heading and the versions', () => {
-  it('offers "none" and every choice as the old head, and selects the current one', () => {
-    const outside = sha('e')
-    const view = namedView(
-      { state: 'pending' },
-      {
-        oldChoices: [
-          { sha: FOUR.h1, row: 1 },
-          { sha: sha('9'), row: 0 },
-          { sha: outside, row: null },
-        ],
-      },
-    )
-    const markup = draw(view)
-    expect(markup).toContain(`<option value="none">${escaped(NO_OLD_VERSION)}</option>`)
-    expect(markup).toContain(`<option value="${FOUR.h1}" selected="">2222222</option>`)
-    expect(markup).toContain(`<option value="${sha('9')}">9999999</option>`)
-    expect(markup).toContain(`<option value="${outside}">eeeeeee (${OUTSIDE_HISTORY})</option>`)
-    expect(occurrences(markup, '<option')).toBe(4)
-  })
-
-  it('selects "none" for the empty old version and still lists an old head that is no choice', () => {
-    const none = draw(
-      namedView({ state: 'pending' }, { selection: { new: { sha: FOUR.h2, row: 2 }, old: 'none' }, old: { state: 'empty', at: FOUR.b2 } }),
-    )
-    expect(none).toContain('<option value="none" selected="">')
-    expect(none).toContain(escaped(METHOD_NO_OLD))
-    expect(none).not.toContain(escaped(methodText(null).join('')))
-    const unlisted = draw(namedView({ state: 'pending' }, { oldChoices: [] }))
-    expect(unlisted).toContain(`<option value="${FOUR.h1}" selected="">2222222</option>`)
-  })
-
-  it('prints each state of a version: resolving, failed with its remedy, unavailable', () => {
-    const resolving = draw(namedView({ state: 'pending' }, { old: { state: 'resolving' } }))
-    const old = resolving.slice(resolving.indexOf('data-side="old"'), resolving.indexOf('data-side="new"'))
-    expect(old).toContain(versionText({ state: 'resolving' }, FOUR.h1))
-    expect(old).toContain(SPINNER)
-    expect(resolving.slice(resolving.indexOf('data-side="new"'), resolving.indexOf('class="commit-list"')).includes(SPINNER)).toBe(false)
-    const failed = draw(
-      namedView({ state: 'blocked' }, { new: { state: 'failed', failure: { kind: 'network' }, retryAt: null } }),
-    )
-    expect(failed).toContain(`<span class="error">${NOT_LOADED}</span>`)
-    expect(failed).toContain(escaped(failureText({ kind: 'network' }, true)))
-    expect(failed).toContain('>Retry<')
-    const unavailable = draw(namedView({ state: 'blocked' }, { old: { state: 'unavailable' } }))
-    expect(unavailable).toContain(escaped(unavailableText(FOUR.h1)))
-  })
-
+describe('the commits and the files', () => {
   it('leaves a failure of the token to the token field: every part it stopped says that it is not loaded, and none repeats the sentence', () => {
     const refused = { state: 'failed', failure: { kind: 'unauthorized' }, retryAt: null } as const
     const view = namedView({ ...refused, partial: null }, { old: refused, new: refused, commits: refused })
@@ -410,48 +337,29 @@ describe('the heading and the versions', () => {
       expect(markup).not.toContain(NEEDS_TOKEN)
       expect(markup).not.toContain(failureText({ kind: 'unauthorized' }, true))
       expect(markup).not.toContain('role="alert"')
-      expect(occurrences(markup, `<span class="error">${NOT_LOADED}</span>`)).toBe(2)
+      expect(markup).toContain(escaped(commitsText(view.commits)!))
       expect(markup).toContain(escaped(resultText(view.result, WHOLE)))
     }
   })
 
-  it('prints a failure that several parts share once, with one Retry, at the first of them; the others say only that they are not loaded', () => {
-    const retryAt = 1_790_000_000_000 as EpochMs
-    for (const failure of [{ kind: 'network' }, { kind: 'rate-limited', resetAt: retryAt }] as const) {
-      const failed = { state: 'failed', failure, retryAt: failure.kind === 'network' ? null : retryAt } as const
-      const view = namedView({ ...failed, partial: null }, { old: failed, new: failed, commits: failed })
-      const markup = draw(view)
-      const { sentence, retry } = failureNotice(failure, failed.retryAt, true)
-      expect(occurrences(markup, escaped(sentence)), failure.kind).toBe(1)
-      expect(occurrences(markup, '>Retry</button>'), failure.kind).toBe(1)
-      expect(occurrences(markup, 'role="alert"'), failure.kind).toBe(1)
-      if (retry !== null) expect(occurrences(markup, retry)).toBe(1)
-      const old = markup.slice(markup.indexOf('data-side="old"'), markup.indexOf('data-side="new"'))
-      expect(old).toContain(escaped(sentence))
-      expect(occurrences(markup, `<span class="error">${NOT_LOADED}</span>`)).toBe(2)
-    }
-    // Two different failures are two sentences.
-    const one = { state: 'failed', failure: { kind: 'network' }, retryAt: null } as const
-    const other = { state: 'failed', failure: { kind: 'http', status: 502 }, retryAt: null } as const
-    const two = draw(namedView({ state: 'blocked' }, { old: one, new: other }))
-    expect(two).toContain(escaped(failureText(one.failure, true)))
-    expect(two).toContain(escaped(failureText(other.failure, true)))
-    expect(occurrences(two, '>Retry</button>')).toBe(2)
-  })
-
-  it('prints a head that is not a SHA as text and compares nothing', () => {
-    const markup = draw({ kind: 'unnamed', param: 'base', text: HOSTILE })
-    expect(markup).toContain(escaped(unnamedText('base', HOSTILE)))
-    expect(markup).toContain(HOSTILE_ESCAPED)
-    expect(markup).not.toContain('<img')
-    expect(markup).not.toContain('<select')
-  })
-
   it('leaves out a commit list that waits for a base that is not coming', () => {
-    expect(draw(namedView({ state: 'pending' }))).toContain('class="commit-list"')
-    expect(draw(namedView({ state: 'blocked' }, { old: { state: 'unavailable' } }))).not.toContain('class="commit-list"')
+    expect(draw(namedView({ state: 'pending' }))).toContain('id="commits"')
+    expect(draw(namedView({ state: 'blocked' }, { old: { state: 'unavailable' } }))).not.toContain('id="commits"')
     const failed = { state: 'failed', failure: { kind: 'network' }, retryAt: null } as const
-    expect(draw(namedView({ state: 'blocked' }, { commits: failed }))).toContain('class="commit-list"')
+    expect(draw(namedView({ state: 'blocked' }, { commits: failed }))).toContain('id="commits"')
+  })
+
+  it('draws an element for each section the nav links to, and for no other', () => {
+    const failed = { state: 'failed', failure: { kind: 'network' }, retryAt: null } as const
+    const views: readonly NamedView[] = [
+      namedView({ state: 'pending' }),
+      namedView({ state: 'blocked' }, { old: { state: 'unavailable' } }),
+      namedView({ state: 'blocked' }, { commits: failed }),
+    ]
+    for (const view of views) {
+      const ids = [...draw(view).matchAll(/ id="([^"]*)"/g)].map((match) => match[1])
+      expect(ids).toEqual(sectionsOf(view).filter((name) => name !== 'pushes'))
+    }
   })
 })
 
@@ -537,9 +445,9 @@ describe('a focus: one commit compared alone', () => {
       expect(occurrences(files, method)).toBe(1)
       for (const name of VIEW_NAMES) expect(files).not.toContain(escaped(filesMean(name)))
     }
-    expect(focusedOn(withOld)).toContain('Only commit ccccccc, against aaaaaaa of the old version</span> rebased onto its new parent.')
+    expect(focusedOn(withOld)).toContain('Only commit ccccccc, against aaaaaaa of the old push</span> rebased onto its new parent.')
     expect(focusedOn(added, compared, NEW_ONLY)).toContain('Only commit ccccccc:</span> its own diff against its parent. <button')
-    expect(focusedOn(dropped, compared, OLD_ONLY)).toContain('Only commit aaaaaaa of the old version:</span> its own diff against its parent. <button')
+    expect(focusedOn(dropped, compared, OLD_ONLY)).toContain('Only commit aaaaaaa of the old push:</span> its own diff against its parent. <button')
     expect(focusedOn(null)).not.toContain('data-focus')
     expect(focusedOn(null)).toContain(escaped(FILES_MEAN))
   })
@@ -551,7 +459,6 @@ describe('a focus: one commit compared alone', () => {
       { four: none, focus: added, view: NEW_ONLY, selection: { new: { sha: FOUR.h2, row: 2 }, old: 'none' }, old: { state: 'empty', at: FOUR.b2 } },
     )
     const markup = draw(view)
-    expect(markup).toContain(escaped(METHOD_NO_OLD))
     expect(underSwitch(markup)).not.toMatch(/\bold\b/)
     expect(underSwitch(markup)).toContain('The new commit changes nothing against its parent')
     expect(underSwitch(markup)).not.toMatch(/both commits|same change/)
@@ -567,7 +474,7 @@ describe('a focus: one commit compared alone', () => {
     const opened: ResultView = { state: 'ready', comparison: comparisonOf([rewritten, ...rows.slice(1)]) }
     const files = focusedOn(withOld, opened)
     const under = files.slice(files.indexOf('class="files-summary"'))
-    expect(under).not.toMatch(/\b(old|new) (version|base)\b|target branch|each version/)
+    expect(under).not.toMatch(/\b(old|new) (push|base)\b|target branch|each push/)
     expect(under).toContain(escaped(conflictsMean(FOCUSED)))
     expect(under).toContain(`old parent ${shortSha(FOUR.b1)}`)
     expect(under).toContain(`new parent ${shortSha(FOUR.b2)}`)
@@ -576,13 +483,7 @@ describe('a focus: one commit compared alone', () => {
     expect(whole).toContain(`old base ${shortSha(FOUR.b1)}`)
   })
 
-  it('keeps the versions and their introduction as they are', () => {
-    const markup = draw(namedView(compared, { focus: withOld }))
-    expect(occurrences(markup, escaped(methodText(null).join('')))).toBe(1)
-    expect(markup).toContain(`>${shortSha(FOUR.h2)}</a>`)
-  })
-
-  it('says in the error colour why an unusable focus compares nothing, and adds no second sentence about the versions', () => {
+  it('says in the error colour why an unusable focus compares nothing, and adds no second sentence about the pushes', () => {
     const files = focusedOn(unusable, { state: 'blocked' })
     expect(files).toContain(`<p class="section-note" data-focus="unusable"><span class="error">${escaped(focusUnusableText(unusable))}</span>`)
     expect(files).toContain('Nothing is compared.')
@@ -598,7 +499,6 @@ describe('a focus: one commit compared alone', () => {
     expect(occurrences(files, SPINNER)).toBe(1)
     const markup = draw(namedView({ state: 'pending' }, { focus: { state: 'pending' } }))
     expect(markup).not.toMatch(/versions? (is|are) (still )?loading/)
-    expect(markup).toContain('2 commits on base')
   })
 
   it('offers "all commits" in the files of every focus state, and nowhere without a focus', () => {
@@ -709,7 +609,7 @@ describe('the view switch', () => {
     expect(underOld.map((choice) => choice.title)).toEqual(whole.map((choice) => choice.title))
   })
 
-  it('says under the title of whole versions which diff the files are, once; with no old version the line is the new version\'s own and the page says it nowhere else', () => {
+  it('says under the title of whole versions which diff the files are, once; with no old version the line is the new push\'s own and the page says it nowhere else', () => {
     for (const shown of VIEW_NAMES) {
       const files = filesOf(draw(namedView(compared, { view: shownView(shown) })))
       expect(occurrences(files, 'class="section-note"')).toBe(1)
@@ -722,7 +622,6 @@ describe('the view switch', () => {
         { four: none, view: NEW_ONLY, selection: { new: { sha: FOUR.h2, row: 2 }, old: 'none' }, old: { state: 'empty', at: FOUR.b2 } },
       ),
     )
-    expect(markup).toContain(escaped(METHOD_NO_OLD))
     expect(filesOf(markup)).toContain(`<p class="section-note">${escaped(filesMean('new'))}</p>`)
     // What the files are is said once on the page, by their own line.
     expect(occurrences(markup.toLowerCase(), escaped(filesMean('new')).toLowerCase())).toBe(1)
@@ -748,10 +647,10 @@ describe('the view switch', () => {
       const one = withoutRowSwitches(underSwitch(draw(namedView(result, { four, focus, view: shownView(side) }))))
       expect(one, side).toContain(`>${side} parent ${shortSha(four.b2)}</a>`)
       expect(one, side).toContain(`>${side} ${shortSha(four.h2)}</a>`)
-      expect(one.slice(one.indexOf('class="file-list"')), side).not.toMatch(new RegExp(`\\b${other}\\b|\\b(version|base)\\b`))
+      expect(one.slice(one.indexOf('class="file-list"')), side).not.toMatch(new RegExp(`\\b${other}\\b|\\b(old|new) push\\b|\\bpushes\\b|\\bbase\\b`))
     }
     const empty = ownFour(FOUR.b1, FOUR.h1)
     const nothing = draw(namedView({ state: 'ready', comparison: comparisonOf([rowOf('identical', 'd')], empty) }, { four: empty, view: shownView('old') }))
-    expect(underSwitch(nothing)).toContain('The old version changes nothing against its base')
+    expect(underSwitch(nothing)).toContain('The old push changes nothing against its base')
   })
 })
