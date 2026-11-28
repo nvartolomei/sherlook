@@ -79,6 +79,32 @@ html {
   background: var(--bg);
 }
 
+/* Safari paints its bars in the colour of a wide fixed or sticky element
+   it finds at the middle of the screen's top or bottom edge, 4px in, and
+   keeps that colour while the element is on the page; any file header
+   passing there is one. These boxes, over everything there and too small
+   to count, are what it finds instead, so it shows the page under its bars. */
+:root::before,
+:root::after {
+  content: '';
+  position: fixed;
+  z-index: 4;
+  left: calc(50% - 8px);
+  width: 16px;
+  height: 16px;
+  pointer-events: none;
+  /* An invisible box that lets taps through is looked past. */
+  background: rgb(0 0 0 / 1%);
+}
+
+:root::before {
+  top: 0;
+}
+
+:root::after {
+  bottom: 0;
+}
+
 body {
   font-family:
     ui-monospace,
@@ -704,23 +730,13 @@ label {
   position: sticky;
   top: 0;
   z-index: 1;
+  background: var(--bg);
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: baseline;
   gap: 4px 10px;
   padding: 8px 12px;
   border-bottom: 1px solid var(--border);
-}
-
-/* The header's background. On the header itself, iOS Safari would paint
-   its bars with it while the header is stuck at the top, instead of showing
-   the page under them; it ignores a pseudo-element's. */
-.file-row-head::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  background: var(--bg);
 }
 
 .file-row-head:last-child {
@@ -754,7 +770,7 @@ label {
 /* A file shown in another view than the one on the files title line stands
    out: its header tinted, and the view it shows in the colour of the gap
    marks. */
-.file-row-head:has(.row-switch[data-own-view])::before {
+.file-row-head:has(.row-switch[data-own-view]) {
   background: var(--bg-own-view);
 }
 
