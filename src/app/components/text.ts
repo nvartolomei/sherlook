@@ -227,10 +227,10 @@ export function historySourceText(from: 'cache' | 'network', fetch: FetchState):
   if (from === 'network') return null
   switch (fetch.state) {
     case 'loading':
-      return 'Shown from the cache while GitHub is asked again; newer pushes may be missing'
+      return 'Cached; checking GitHub'
     case 'needs-token':
     case 'failed':
-      return 'Shown from the cache and not refreshed; newer pushes may be missing'
+      return 'Cached; may miss new pushes'
     case 'done':
       return null
     default:
@@ -354,17 +354,30 @@ export function versionText(view: VersionView, head: CommitSha | null): string {
   }
 }
 
-/// The short introduction under the two versions: how they are compared,
-/// and what a base is. It speaks of the whole versions, with or without a focus.
-export const METHOD =
-  "The old version is rebased onto the new version's base, then diffed against the new version, so changes that came from the target branch drop out. A version's base is the target-branch commit its commits start from."
+/// The first line under the title of the comparison: what the choice of
+/// the old version is for.
+export const OLD_CHOICE_USE =
+  'Set old to the push you last reviewed to see what changed since, or none for the full diff.'
 
-/// In place of `METHOD` when the old side is 'none'. What is shown then is
+/// Under `OLD_CHOICE_USE`: how the interdiff is made. It speaks of the
+/// whole pushes, with or without a focus. `branch` is the branch the pull
+/// request merges into; the page sets it apart (`{ branch }`) and explains
+/// it with `BRANCH_MEANS`. Null names it in words.
+export function methodText(branch: string | null): readonly (string | { readonly branch: string })[] {
+  const made = "The interdiff rebases the old push onto the new push's base, then diffs the result with the new push."
+  if (branch === null) return [`${made} Changes that reached the base branch in between are left out.`]
+  return [`${made} Changes that reached `, { branch }, ' in between are left out.']
+}
+
+/// Explains the branch name in `methodText`, to a reader who points at it.
+export const BRANCH_MEANS = 'the branch this pull request merges into'
+
+/// In place of `methodText` when the old side is 'none'. What is shown then is
 /// said by the line of the files.
 export const METHOD_NO_OLD = 'No old version selected.'
 
 // Every section has the same shape: its title, one line that says what it
-// holds and what a press does there, then its content. `METHOD` is that
+// holds and what a press does there, then its content. `methodText` is that
 // line for the comparison; the files of a focus say which commit they are of.
 
 /// Under the title of the history.

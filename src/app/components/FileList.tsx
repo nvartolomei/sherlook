@@ -8,6 +8,7 @@ import { FileRow, LineCounts, RowNote, RowSwitch, UnloadedRow } from './FileRow.
 import { unreachable, viewWords } from './format.ts'
 import type { Words } from './format.ts'
 import type { Four } from './Hunks.tsx'
+import { LineFold } from './LineFold.tsx'
 import { listsOf, locate, openedParts, pathOf, sidesOf, viewOfRow } from './rows.ts'
 import type { DiffPart, Entry, Lists, Located, Opened, RowChoices } from './rows.ts'
 import { Spinner } from './Spinner.tsx'
@@ -314,10 +315,9 @@ function ListRow(props: {
 /// another view, folded under `title` until opened.
 function UnchangedFiles({ title, children }: { title: string; children: ReactNode }): ReactNode {
   return (
-    <details className="unchanged-files">
-      <summary>{title}</summary>
+    <LineFold title={title} className="unchanged-files">
       <div className="unchanged-rows">{children}</div>
-    </details>
+    </LineFold>
   )
 }
 

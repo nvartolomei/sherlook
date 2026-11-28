@@ -438,15 +438,6 @@ button {
   gap: 0 10px;
 }
 
-.version-tip summary {
-  cursor: pointer;
-  width: fit-content;
-}
-
-.version-tip[open] {
-  flex-basis: 100%;
-}
-
 .version-facts .failure {
   margin: 0;
 }
@@ -456,6 +447,20 @@ button {
   margin-bottom: 8px;
   font-size: var(--font-sm);
   color: var(--text-dim);
+}
+
+.section-note > p + p {
+  margin-top: 4px;
+}
+
+/* A branch name in a sentence, set apart as GitHub sets apart its branch labels. */
+.branch {
+  font-family: inherit;
+  padding: 0 4px;
+  border-radius: 3px;
+  color: var(--text);
+  background: var(--bg-hover);
+  cursor: help;
 }
 
 .section-note .focus-title {
@@ -722,8 +727,18 @@ button {
   color: var(--text);
 }
 
+/* Rows of a header line only stack and share their borders. A row that draws
+   more, set to a view that changes it, stands apart as rows do in the list. */
 .unchanged-rows .file-row {
-  margin-bottom: -1px;
+  margin-block: 12px;
+}
+
+.unchanged-rows .file-row:has(> .file-row-head:only-child) {
+  margin-block: 0;
+}
+
+.unchanged-rows .file-slot:has(> .file-row > .file-row-head:only-child) + .file-slot > .file-row:has(> .file-row-head:only-child) {
+  margin-top: -1px;
 }
 
 .file-path {
@@ -782,13 +797,37 @@ button {
   color: var(--text-dim);
 }
 
-.unchanged-files[open] {
+.line-fold {
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  text-align: start;
+}
+
+/* Drawn, not the font's ▸, which is small and sits low: the size and place
+   of the marker Chrome draws for a <summary>. */
+.line-fold::before {
+  content: '';
+  display: inline-block;
+  width: 0.7em;
+  height: 0.66em;
+  background: currentColor;
+  clip-path: polygon(0 0, 0.56em 0.33em, 0 0.66em);
+}
+
+.line-fold[aria-expanded='true']::before {
+  clip-path: polygon(0 0.05em, 0.66em 0.05em, 0.33em 0.61em);
+}
+
+.line-fold-content {
   flex-basis: 100%;
 }
 
-.unchanged-files summary {
-  cursor: pointer;
-  width: fit-content;
+/* Folded until found, the content keeps its box (content-visibility: hidden,
+   not display: none); out of flow, it adds no line to the row, and no gap. */
+.line-fold-content[hidden] {
+  position: absolute;
 }
 
 
@@ -1058,6 +1097,7 @@ button {
   color: var(--color-del);
 }
 
+.history-head,
 .commit-head,
 .files-head {
   display: flex;
@@ -1067,11 +1107,13 @@ button {
   margin-bottom: 8px;
 }
 
+.history-head + .section-note,
 .commit-head + .section-note,
 .files-head + .section-note {
   margin-top: -4px;
 }
 
+.history-head h2,
 .commit-head h2,
 .files-head h2 {
   margin-bottom: 0;
@@ -1118,6 +1160,8 @@ button {
   opacity: 0.5;
 }
 
+.history-head .failure,
+.history-head .history-state,
 .commit-head .failure {
   margin: 0;
   font-size: var(--font-sm);

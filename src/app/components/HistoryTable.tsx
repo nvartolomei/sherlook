@@ -126,22 +126,28 @@ function HistoryTable({ history, hasToken, onSelectRow, onRetry }: HistoryTableP
     if (index != null) onSelectRow(Number(index))
   }
 
+  const status =
+    state === null ? null : fetch.state === 'loading' ? (
+      <div className="history-state dim" role="status">
+        <Spinner /> {state}
+      </div>
+    ) : (
+      <div className={`history-state ${cached === null ? 'error' : 'dim'}`}>{state}</div>
+    )
+
   return (
     <div className="section">
-      <h2>## history</h2>
+      {/* Over a drawn history, what comes and goes stands on the heading's line, so that it moves no line of the table. */}
+      <div className="history-head">
+        <h2>## history</h2>
+        {shown === null ? null : status}
+        {fetch.state === 'failed' && (
+          <FailureNotice failure={fetch.failure} retryAt={fetch.retryAt} onRetry={onRetry} hasToken={hasToken} />
+        )}
+      </div>
       <p className="section-note">{HISTORY_MEANS}</p>
       {shown !== null && <Heading shown={shown} />}
-      {fetch.state === 'failed' && (
-        <FailureNotice failure={fetch.failure} retryAt={fetch.retryAt} onRetry={onRetry} hasToken={hasToken} />
-      )}
-      {state !== null &&
-        (fetch.state === 'loading' ? (
-          <div className="dim" role="status">
-            <Spinner /> {state}
-          </div>
-        ) : (
-          <div className={cached === null ? 'error' : 'dim'}>{state}</div>
-        ))}
+      {shown === null ? status : null}
       {shown !== null && (
         <>
           {shown.history.notes.map((note) => (

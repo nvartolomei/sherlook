@@ -63,7 +63,7 @@ describe('the fetch state', () => {
     for (const fetch of states) {
       for (const hasToken of [false, true]) {
         const markup = render({ shown: null, fetch }, hasToken)
-        expect(markup).toContain(`<div class="error">${fetchText(fetch)}</div>`)
+        expect(markup).toContain(`<div class="history-state error">${fetchText(fetch)}</div>`)
         expect(markup).not.toContain(NEEDS_TOKEN)
         expect(markup).not.toContain('Token invalid or expired')
         expect(markup).not.toContain(SPINNER)

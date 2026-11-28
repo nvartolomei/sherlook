@@ -13,6 +13,7 @@ import {
   context,
   elementsOf,
   escaped,
+  foldOf,
   linesDelta,
   namedView,
   occurrences,
@@ -218,9 +219,7 @@ describe('a row set to another view', () => {
 
   it('draws an unchanged file set to a view that changes it with its diff there, in its place in the fold', () => {
     const markup = draw(comparison('interdiff', ALL_READY), choices('interdiff', { 'same.ts': 'old' }))
-    const start = markup.indexOf('<details class="unchanged-files"')
-    const fold = markup.slice(start, markup.indexOf('</details>', start))
-    expect(articleOf(fold, 'same.ts')).toContain('old of same')
+    expect(articleOf(foldOf(markup), 'same.ts')).toContain('old of same')
   })
 
   it('says in one line, and with no diff, that a view does not touch a file it has no row for', () => {
@@ -441,9 +440,8 @@ describe('the default and the pick', () => {
     const picked = choices('interdiff', {}, sidesOf('new', entryOf(NEW[3])))
     const markup = draw(comparison('interdiff', ALL_READY), picked)
     // The summary still counts it: the list is the default's.
-    const start = markup.indexOf('<details class="unchanged-files"><summary>1 unchanged</summary>')
-    expect(start).not.toBe(-1)
-    expect(markup.slice(start, markup.indexOf('</details>', start))).not.toContain('<article')
+    expect(markup).toContain('aria-expanded="false">1 unchanged</button>')
+    expect(foldOf(markup)).not.toContain('<article')
     const row = articleOf(markup, 'same.ts')
     expect(row).toContain('data-status="identical"')
     expect(markup).toContain(`aria-pressed="true" data-status="identical"><span class="file-entry-path">same.ts</span>`)

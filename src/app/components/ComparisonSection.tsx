@@ -11,6 +11,7 @@ import type { RowViews } from './FileList.tsx'
 import { commitUrl, shortSha, unreachable, viewWords } from './format.ts'
 import type { Words } from './format.ts'
 import type { Four } from './Hunks.tsx'
+import { LineFold } from './LineFold.tsx'
 import { choicesFor, entriesOfResult, flipped, knownSides, listsOf, sidesOf, sidesShown, withOpened } from './rows.ts'
 import type { Entry, Lists, RowChoices } from './rows.ts'
 import { Spinner } from './Spinner.tsx'
@@ -18,8 +19,9 @@ import {
   ALL_COMMITS,
   FOCUSED,
   FOCUS_PENDING,
-  METHOD,
+  BRANCH_MEANS,
   METHOD_NO_OLD,
+  OLD_CHOICE_USE,
   NEW,
   NO_OLD_VERSION,
   OLD,
@@ -35,6 +37,7 @@ import {
   focusTitle,
   focusUnusableText,
   headChoiceText,
+  methodText,
   ownCommitsText,
   printedOnce,
   progressOf,
@@ -55,6 +58,8 @@ const NONE = 'none'
 export interface ComparisonSectionProps {
   readonly pr: PullRef
   readonly comparison: ComparisonView
+  /// The branch the pull request merges into, as GitHub names it.
+  readonly baseBranch?: string
   readonly onSelectOld: (old: CommitSha | 'none') => void
   /// Compares one line of the commit list alone; null compares the whole versions again.
   readonly onSelectCommit: (index: number | null) => void
@@ -154,10 +159,9 @@ function VersionFacts(props: {
           <span>
             {ownCommitsText(view)} {commitLink(pr, view.version.base, shortSha(view.version.base))}
           </span>
-          <details className="version-tip dim">
-            <summary>{behindText(view)}</summary>
+          <LineFold title={behindText(view)} className="version-tip dim">
             {tipText(view.tip)}
-          </details>
+          </LineFold>
         </div>
       )
     default:
@@ -405,6 +409,7 @@ export const ComparisonSection = memo(function ComparisonSection(props: Comparis
 export function ComparisonSectionBody({
   pr,
   comparison,
+  baseBranch,
   onSelectOld,
   onSelectCommit,
   onSelectView,
@@ -446,7 +451,22 @@ export function ComparisonSectionBody({
   return (
     <section className="section comparison" data-kind="named" data-result={result.state}>
       <h2>{TITLE}</h2>
-      <p className="section-note">{selection.old === 'none' ? METHOD_NO_OLD : METHOD}</p>
+      <div className="section-note">
+        <p>{OLD_CHOICE_USE}</p>
+        <p>
+          {selection.old === 'none'
+            ? METHOD_NO_OLD
+            : methodText(baseBranch ?? null).map((part) =>
+                typeof part === 'string' ? (
+                  part
+                ) : (
+                  <code key="branch" className="branch" title={BRANCH_MEANS}>
+                    {part.branch}
+                  </code>
+                ),
+              )}
+        </p>
+      </div>
       <div className="versions">
         <div className="version-line" data-side="old" data-state={comparison.old.state}>
           <span className="version-name">{OLD}</span>

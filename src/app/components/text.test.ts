@@ -214,7 +214,7 @@ describe('the fetch of the pull request', () => {
       expect(text.historySourceText('network', fetch)).toBeNull()
       const cached = text.historySourceText('cache', fetch)
       if (fetch.state === 'done') expect(cached).toBeNull()
-      else expect(cached).toContain('from the cache')
+      else expect(cached).toMatch(/^Cached; /)
     }
     expect(text.historySourceText('cache', FETCHES.loading)).not.toBe(text.historySourceText('cache', FETCHES.failed))
   })

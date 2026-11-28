@@ -336,3 +336,17 @@ export function escaped(text: string): string {
     .replaceAll('"', '&quot;')
     .replaceAll("'", '&#x27;')
 }
+
+/// The unchanged files' fold, from its opening tag to its closing one; '' when there is none.
+export function foldOf(markup: string): string {
+  const start = markup.indexOf('<div class="line-fold-content unchanged-files"')
+  if (start === -1) return ''
+  const tags = /<div[ >]|<\/div>/g
+  tags.lastIndex = start
+  let depth = 0
+  for (const tag of markup.matchAll(tags)) {
+    depth += tag[0] === '</div>' ? -1 : 1
+    if (depth === 0) return markup.slice(start, tag.index + tag[0].length)
+  }
+  throw new Error('the fold is not closed')
+}

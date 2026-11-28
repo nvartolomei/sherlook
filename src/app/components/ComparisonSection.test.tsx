@@ -19,6 +19,7 @@ import {
   conflictRow,
   elementsOf,
   escaped,
+  foldOf,
   linesDelta,
   namedView,
   occurrences,
@@ -41,8 +42,8 @@ import {
   FILES_MEAN,
   FOCUSED,
   FOCUS_PENDING,
-  METHOD,
   METHOD_NO_OLD,
+  methodText,
   NEEDS_TOKEN,
   NOT_LOADED,
   NO_FILES,
@@ -137,12 +138,6 @@ function underSwitch(markup: string): string {
   return files.slice(files.indexOf('<p class="section-note"'))
 }
 
-/// The unchanged files' fold, from its opening tag to its closing one; '' when there is none.
-function foldOf(markup: string): string {
-  const fold = markup.indexOf('<details class="unchanged-files"')
-  return fold === -1 ? '' : markup.slice(fold, markup.indexOf('</details>', fold))
-}
-
 /// The markup without the unchanged files' fold.
 function outsideFold(markup: string): string {
   const fold = foldOf(markup)
@@ -171,7 +166,7 @@ function countsOnPage(markup: string): Record<RowStatus, number> {
   for (const [, status, count] of markup.matchAll(/<span class="files-count" data-status="([a-z-]+)">(?: · )?(\d+)/g)) {
     counts[status as RowStatus] += Number(count)
   }
-  for (const [, count] of markup.matchAll(/<details class="unchanged-files"><summary>(\d+)/g)) counts.identical += Number(count)
+  for (const [, count] of markup.matchAll(/<button type="button" class="line-fold unchanged-files" aria-expanded="false">(\d+)/g)) counts.identical += Number(count)
   return counts
 }
 
@@ -239,7 +234,7 @@ describe('the summary accounts for every file', () => {
       expect(versions).toContain(`${escaped(ownCommitsText(version))} <a`)
       expect(versions).toContain(`>${shortSha(version.version.base)}</a>`)
       // The tip stands on the page under its count, where a keyboard and a touch screen reach it; not in a title.
-      expect(versions).toContain(`<details class="version-tip dim"><summary>${escaped(behindText(version))}</summary>${escaped(tipText(version.tip))}</details>`)
+      expect(versions).toContain(`aria-expanded="false">${escaped(behindText(version))}</button><div class="line-fold-content version-tip dim" hidden="">${escaped(tipText(version.tip))}</div>`)
     }
     expect(versions).not.toContain('title=')
     expect(versions).toContain(`<option value="${FOUR.h1}" selected="">${shortSha(FOUR.h1)}</option>`)
@@ -272,7 +267,7 @@ describe('a result that is not ready claims nothing', () => {
     const some = { planned, rows: [rows[0], rows[1], null] }
     const unchangedIn: ResultView = { state: 'loading', listings: 9, partial: some }
     expect(rowsOnPage(draw(namedView(unchangedIn))).identical).toBe(1)
-    expect(draw(namedView(unchangedIn))).toContain(`<summary>${UNCHANGED_SO_FAR}</summary>`)
+    expect(draw(namedView(unchangedIn))).toContain(`aria-expanded="false">${UNCHANGED_SO_FAR}</button>`)
     const same = [rowOf('identical', 'b')]
     const allIn = { planned: same.map(({ key, path, paths }) => ({ key, path, paths })), rows: same }
     const allUnchanged: readonly ResultView[] = [
@@ -386,7 +381,7 @@ describe('the heading and the versions', () => {
     )
     expect(none).toContain('<option value="none" selected="">')
     expect(none).toContain(escaped(METHOD_NO_OLD))
-    expect(none).not.toContain(escaped(METHOD))
+    expect(none).not.toContain(escaped(methodText(null).join('')))
     const unlisted = draw(namedView({ state: 'pending' }, { oldChoices: [] }))
     expect(unlisted).toContain(`<option value="${FOUR.h1}" selected="">2222222</option>`)
   })
@@ -467,7 +462,7 @@ describe('the file list', () => {
 
   it('lists unchanged files under their count as rows of one header line each, and draws nothing under them', () => {
     const markup = list([rowOf('identical', 'same/one.ts'), rowOf('identical', 'same/two.ts')])
-    expect(markup).toContain('<summary>2 files unchanged</summary>')
+    expect(markup).toContain('aria-expanded="false">2 files unchanged</button>')
     const fold = foldOf(markup)
     for (const path of ['same/one.ts', 'same/two.ts']) expect(fold).toContain(`<span class="file-path">${path}</span>`)
     expect(occurrences(fold, '<article class="file-row" data-status="identical"><header')).toBe(2)
@@ -583,7 +578,7 @@ describe('a focus: one commit compared alone', () => {
 
   it('keeps the versions and their introduction as they are', () => {
     const markup = draw(namedView(compared, { focus: withOld }))
-    expect(occurrences(markup, escaped(METHOD))).toBe(1)
+    expect(occurrences(markup, escaped(methodText(null).join('')))).toBe(1)
     expect(markup).toContain(`>${shortSha(FOUR.h2)}</a>`)
   })
 

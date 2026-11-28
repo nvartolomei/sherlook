@@ -112,6 +112,7 @@ export default function App({ session }: { session: Session }): ReactNode {
           key={`${pull.url} ${pull.comparison.kind === 'named' ? pull.comparison.key : ''}`}
           pr={pull.pr}
           comparison={pull.comparison}
+          baseBranch={pull.history.shown?.snapshot.baseRefName}
           hasToken={view.hasToken}
           onSelectOld={session.selectOld}
           onSelectCommit={session.selectCommit}
