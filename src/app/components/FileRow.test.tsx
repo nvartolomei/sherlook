@@ -89,7 +89,7 @@ describe('a row prints what its status states', () => {
   it('prints the line counts of a changed row, once, and of nothing else', () => {
     const delta = linesDelta([removed('a\n', 1), added('b\n', 1), added('c\n', 2, { origin: 'upstream' })])
     const markup = drawRow(changedRow('f', delta))
-    const head = markup.slice(markup.indexOf('class="file-row-head"'), markup.indexOf('</header>'))
+    const head = markup.slice(markup.indexOf('class="file-row-head"'), markup.indexOf('class="file-row-side"'))
     expect(head).toContain('<span class="file-stat file-stat-add">+2</span>')
     expect(head).toContain('<span class="file-stat file-stat-del">-1</span>')
     expect(occurrences(markup, 'class="line-counts"')).toBe(1)

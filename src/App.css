@@ -79,16 +79,16 @@ html {
   background: var(--bg);
 }
 
-/* Safari paints its bars in the colour of a wide fixed or sticky element
-   it finds at the middle of the screen's top or bottom edge, 4px in, and
-   keeps that colour while the element is on the page; any file header
-   passing there is one. These boxes, over everything there and too small
-   to count, are what it finds instead, so it shows the page under its bars. */
-:root::before,
+/* Safari paints its address bar in the colour of a wide fixed or sticky
+   element it finds at the middle of the screen's bottom edge, 4px in; a
+   file header passing there is one, and the bar would keep its colour
+   until the next check. This box, over everything there and too small to
+   count, is what it finds instead, so it shows the page under the bar. */
 :root::after {
   content: '';
   position: fixed;
   z-index: 4;
+  bottom: 0;
   left: calc(50% - 8px);
   width: 16px;
   height: 16px;
@@ -96,14 +96,6 @@ html {
   /* An invisible box that lets taps through is looked past; this one is
      the least visible a colour can be. */
   background: rgb(0 0 0 / 0.4%);
-}
-
-:root::before {
-  top: 0;
-}
-
-:root::after {
-  bottom: 0;
 }
 
 body {
@@ -720,9 +712,6 @@ label {
   margin-left: calc(50% - var(--row-width) / 2);
   margin-right: calc(50% - var(--row-width) / 2);
   margin-bottom: 12px;
-  /* Clips what its header paints above itself; clip, unlike hidden, leaves
-     the header stuck to the screen. */
-  overflow-y: clip;
 }
 
 /* The row's switch has a column of its own, so a header line is as tall
@@ -741,24 +730,33 @@ label {
   gap: 4px 10px;
   padding: 8px 12px;
   border-bottom: 1px solid var(--border);
+  /* Stuck to the top, the header gives Safari's status bar its colour, and
+     Safari lets go of it once the header is hidden. So the header is, and
+     what it shows is not: its lines, and its background and border drawn
+     by ::before. */
+  visibility: hidden;
 }
 
-/* Stuck, a header stands under Safari's status bar, which shows the page
-   above it blurred: the row's earlier lines. They are painted over in the
-   header's colour; while the header is in its place, this is above the row
-   and clipped. */
+.file-row-head > *,
+.file-row-head::before {
+  visibility: visible;
+}
+
 .file-row-head::before {
   content: '';
   position: absolute;
-  bottom: 100%;
-  left: 0;
-  right: 0;
-  height: 100px;
+  inset: 0 0 -1px;
+  z-index: -1;
   background: inherit;
+  border-bottom: inherit;
 }
 
 .file-row-head:last-child {
   border-bottom: 0;
+}
+
+.file-row-head:last-child::before {
+  bottom: 0;
 }
 
 .file-row-facts {

@@ -373,8 +373,9 @@ describe('the file list', () => {
     expect(markup).toContain('aria-expanded="false">2 files unchanged</button>')
     const fold = foldOf(markup)
     for (const path of ['same/one.ts', 'same/two.ts']) expect(fold).toMatch(new RegExp(`<a class="file-path[^"]*"[^>]*>${path}</a>`))
-    expect(occurrences(fold, '<article class="file-row" data-status="identical"><header')).toBe(2)
-    expect(occurrences(fold, '</header></article>')).toBe(2)
+    expect(occurrences(fold, '<article class="file-row" data-status="identical"><div class="file-row-head">')).toBe(2)
+    // The header line's side, the header line, the row: nothing after the header line.
+    expect(occurrences(fold, '</div></div></article>')).toBe(2)
     expect(markup).not.toContain('hunk')
     expect(outsideFold(markup)).not.toContain('<article')
     expect(markup).not.toContain('file-picker')

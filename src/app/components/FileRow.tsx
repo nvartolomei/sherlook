@@ -122,13 +122,15 @@ export function RowSwitch({ shown, waiting, available, own = false, words, label
 }
 
 /// A row's header line: what the row draws, then its switch, which keeps
-/// its own place so that the line is as tall with it as without.
+/// its own place so that the line is as tall with it as without. Not a
+/// `<header>`: Safari keeps colouring its status bar from a `<header>` that
+/// was stuck to the top even once it is hidden (see `.file-row-head`).
 function RowHead({ children, control }: { children: ReactNode; control: ReactNode }): ReactNode {
   return (
-    <header className="file-row-head">
+    <div className="file-row-head">
       <div className="file-row-facts">{children}</div>
       <div className="file-row-side">{control}</div>
-    </header>
+    </div>
   )
 }
 
