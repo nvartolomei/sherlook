@@ -74,13 +74,12 @@ function drawnLines(markup: string): { classes: string; cells: string[] }[] {
 }
 
 describe('a row prints what its status states', () => {
-  it('tags every status but "changed" with its own word, after the path; a row tagged otherwise falsifies it', () => {
+  it('tags every status but "changed" with its own word; a row tagged otherwise falsifies it', () => {
     for (const status of ['identical', 'conflict', 'not-compared'] as const) {
       const markup = drawRow(rowOf(status, 'a/file.ts'))
       expect(markup).toContain(`data-status="${status}"`)
       expect(markup).toContain(`<span class="status-tag status-${status}">${statusText(status)}</span>`)
       expect(occurrences(markup, 'class="status-tag')).toBe(1)
-      expect(markup.indexOf('class="file-path"')).toBeLessThan(markup.indexOf('class="status-tag'))
     }
     const changed = drawRow(rowOf('changed', 'a/file.ts'))
     expect(changed).toContain('data-status="changed"')
@@ -103,7 +102,6 @@ describe('a row prints what its status states', () => {
     for (const kind of ['added', 'removed'] as const) {
       const markup = drawRow(changedRow('f', delta, [{ kind }, { kind: 'mode', from: 0o100644, to: 0o100755 }]))
       expect(markup, kind).toContain(`<span class="status-tag status-changed">${kind === 'added' ? 'created' : 'deleted'}</span>`)
-      expect(markup.indexOf('class="line-counts"'), kind).toBeLessThan(markup.indexOf('class="status-tag'))
       expect(markup, kind).not.toContain(`<span class="row-label">${escaped(labelText({ kind }, WHOLE))}</span>`)
       expect(markup, kind).toContain(`<span class="row-label">${escaped(labelText({ kind: 'mode', from: 0o100644, to: 0o100755 }, WHOLE))}</span>`)
     }

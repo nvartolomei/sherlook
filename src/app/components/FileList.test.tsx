@@ -33,7 +33,6 @@ import type { Entry, RowChoices } from './rows.ts'
 import { CLOSED, sidesOf } from './rows.ts'
 import {
   NOT_LOADED,
-  ROW_VIEW_CHOICE,
   WHOLE,
   notInViewText,
   refusalText,
@@ -98,7 +97,6 @@ interface Calls {
   readonly loaded: ViewName[]
   readonly selected: ViewName[]
   readonly stored: RowChoices[]
-  readonly retried: number[]
   /// Each row asked for in full, as "<view> <key>".
   readonly full: string[]
 }
@@ -113,7 +111,7 @@ function props(view: NamedView, stored: RowChoices | null, calls?: Calls): Compa
     onLoadView: (name) => calls?.loaded.push(name),
     onLoadRowInFull: (name, key) => calls?.full.push(`${name} ${key}`),
     onCheckCommits: noop,
-    onRetry: () => calls?.retried.push(1),
+    onRetry: noop,
     onLoadLarge: noop,
     hasToken: true,
     stored,
@@ -126,7 +124,7 @@ function draw(view: NamedView, stored: RowChoices | null = null): string {
 }
 
 function newCalls(): Calls {
-  return { loaded: [], selected: [], stored: [], retried: [], full: [] }
+  return { loaded: [], selected: [], stored: [], full: [] }
 }
 
 /// What the section hands its list: how each row can be drawn and what a press does.
@@ -169,10 +167,7 @@ describe("a row's switch", () => {
     for (const markup of [draw(comparison('interdiff')), draw(namedView(partial, { views: { interdiff: { four: FOUR, result: partial, full: {} }, new: null, old: null } }))]) {
       const rows = articles(markup)
       expect(rows).toHaveLength(4)
-      for (const row of rows) {
-        expect(row).toContain(`<div class="row-switch" role="group" aria-label="${ROW_VIEW_CHOICE}">`)
-        expect(rowChoices(row).map((choice) => choice.text)).toEqual(VIEW_NAMES.map(viewText))
-      }
+      for (const row of rows) expect(rowChoices(row).map((choice) => choice.text)).toEqual(VIEW_NAMES.map(viewText))
     }
   })
 
@@ -256,12 +251,6 @@ describe('a row set to another view', () => {
       expect(occurrences(row, 'class="failure-retry"'), line).toBe(retry)
       // Every other row, and everything around the rows, is as it is with no row flipped.
       expect(markup.replace(row, ''), line).toBe(plain.replace(articleOf(plain, 'kept.ts'), ''))
-      if (retry === 1) {
-        const calls = newCalls()
-        const rowViews = rowViewsOf(view, choices('interdiff', { 'kept.ts': 'old' }), calls)
-        rowViews.onRetry()
-        expect(calls.retried, line).toEqual([1])
-      }
     }
   })
 

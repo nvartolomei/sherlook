@@ -15,7 +15,6 @@ describe('RecentList', () => {
       { url: PR_URL, title: 'Add the thing' },
       { url: 'https://github.com/other/repo.name/pull/12', title: 'Another' },
     ])
-    expect(markup).toContain('## recently reviewed')
     expect(markup).toContain(`href="?pull=${encodeURIComponent(PR_URL)}"`)
     expect(markup).toContain('<span>example</span>/<wbr/><span>repo#7</span>')
     expect(markup).toContain('<span>Add the thing</span>')

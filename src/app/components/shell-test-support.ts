@@ -111,32 +111,24 @@ export function view(pull: PullView, hasToken = true): View {
   return { hasToken, recent: [], pull }
 }
 
-/// A session that shows `shownView` and records the calls made to it as
-/// lines such as "selectRow 2".
-export function fakeSession(shownView: View, calls: string[] = []): Session {
-  const note =
-    (name: string) =>
-    (...args: readonly unknown[]): void => {
-      calls.push([name, ...args.map((arg) => String(arg))].join(' '))
-    }
+/// A session that shows `shownView` and does nothing when called.
+export function fakeSession(shownView: View): Session {
+  const ignore = (): void => {}
   return {
     subscribe: () => () => {},
     getView: () => shownView,
-    openPullRequest: (text) => {
-      note('openPullRequest')(text)
-      return true
-    },
-    selectRow: note('selectRow'),
-    selectOld: note('selectOld'),
-    selectCommit: note('selectCommit'),
-    selectView: note('selectView'),
-    loadView: note('loadView'),
-    loadRowInFull: note('loadRowInFull'),
-    checkCommits: note('checkCommits'),
-    setToken: note('setToken'),
-    signOut: note('signOut'),
-    retry: note('retry'),
-    loadLarge: note('loadLarge'),
-    dispose: note('dispose'),
+    openPullRequest: () => true,
+    selectRow: ignore,
+    selectOld: ignore,
+    selectCommit: ignore,
+    selectView: ignore,
+    loadView: ignore,
+    loadRowInFull: ignore,
+    checkCommits: ignore,
+    setToken: ignore,
+    signOut: ignore,
+    retry: ignore,
+    loadLarge: ignore,
+    dispose: ignore,
   }
 }

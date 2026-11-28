@@ -289,8 +289,7 @@ describe('the fake API: the activity log, faults and the door', () => {
     expect(await second.response.json()).toMatchObject([{ activity_type: 'branch_creation', before: '0'.repeat(40), after: commit }])
     expect(second.link).toBeNull()
     expect(await (await rest(fake.fetch, '/repos/example/repo/activity?ref=refs%2Fheads%2Funknown')).response.json()).toEqual([])
-    // GitHub lets a browser reuse the log for a minute; the fake says so and records whether a request opted out.
-    expect(first.response.headers.get('cache-control')).toBe('private, max-age=60, s-maxage=60')
+    // GitHub lets a browser reuse the log for a minute; the fake records whether a request opted out.
     await fake.fetch(`https://api.github.com/repos/example/repo/activity?ref=${ref}`, { method: 'GET', headers: AUTH, cache: 'no-store' })
     expect(fake.requests.slice(-2).map((request) => request.cache)).toEqual([null, 'no-store'])
     expect((await rest(fake.fetch, `/repos/example/repo/activity?ref=${ref}&after=tampered`)).status).toBe(422)

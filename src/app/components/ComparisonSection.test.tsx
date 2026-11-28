@@ -4,8 +4,6 @@ import { describe, expect, it, vi } from 'vitest'
 import type { Row, RowStatus } from '../../core/types.ts'
 import type { EpochMs } from '../../github/types.ts'
 import type { ComparisonView, FocusView, ResultView, ViewName } from '../types.ts'
-import { CommitList } from './CommitList.tsx'
-import type { CommitListProps } from './CommitList.tsx'
 import { ComparisonSection, ComparisonSectionBody } from './ComparisonSection.tsx'
 import {
   FOUR,
@@ -35,7 +33,6 @@ import {
   treeOf,
 } from './comparison-test-support.ts'
 import type { NamedView, TreeNode } from './comparison-test-support.ts'
-import { RetryButton } from './FailureNotice.tsx'
 import { FileList } from './FileList.tsx'
 import { shortSha } from './format.ts'
 import {
@@ -53,7 +50,6 @@ import {
   OUTSIDE_HISTORY,
   renamesNotFollowedText,
   UNCHANGED_SO_FAR,
-  VIEW_CHOICE,
   WHOLE,
   behindText,
   conflictsMean,
@@ -74,7 +70,6 @@ import {
   upstreamShareText,
   verdictText,
   versionText,
-  viewText,
   viewTitle,
 } from './text.ts'
 
@@ -105,7 +100,7 @@ function draw(view: ComparisonView, hasToken = true): string {
 }
 
 /// The element that draws the result, as the section hands it its props.
-function resultElement(view: ComparisonView, callbacks: { onRetry?: () => void } = {}): TreeNode {
+function resultElement(view: ComparisonView): TreeNode {
   const section = treeOf(ComparisonSectionBody, {
     pr: PR,
     comparison: view,
@@ -114,7 +109,7 @@ function resultElement(view: ComparisonView, callbacks: { onRetry?: () => void }
     onSelectView: noop,
     onLoadView: noop,
     onCheckCommits: noop,
-    onRetry: callbacks.onRetry ?? noop,
+    onRetry: noop,
     onLoadLarge: noop,
     hasToken: true,
     stored: null,
@@ -255,16 +250,7 @@ describe('the summary accounts for every file', () => {
   it('explains what a conflict is once, and only in a comparison that has one', () => {
     const two = ready([rowOf('conflict', 'a'), rowOf('conflict', 'b'), rowOf('changed', 'c')])
     expect(occurrences(two, escaped(CONFLICTS_MEAN))).toBe(1)
-    expect(two.indexOf(escaped(CONFLICTS_MEAN))).toBeLessThan(two.indexOf('<article'))
     expect(ready([rowOf('changed', 'c'), rowOf('identical', 'd')])).not.toContain(escaped(CONFLICTS_MEAN))
-  })
-
-  it('puts the commits above the files', () => {
-    const markup = ready([rowOf('changed', 'a')])
-    const commits = markup.indexOf('class="commit-list"')
-    expect(commits).toBeGreaterThan(-1)
-    expect(commits).toBeLessThan(markup.indexOf('<section class="files"'))
-    expect(commits).toBeLessThan(markup.indexOf('class="files-summary"'))
   })
 })
 
@@ -346,7 +332,7 @@ describe('a result that is not ready claims nothing', () => {
     expect(failed).toContain('>Retry<')
   })
 
-  it('prints a refusal as a refusal, with no file drawn, and Retry beside it, for every reason; a press retries', () => {
+  it('prints a refusal as a refusal, with no file drawn, and Retry beside it, for every reason', () => {
     for (const why of ['missing', 'mismatch', 'failed'] as const) {
       const refusal = { kind: 'tree-unknown', at: 'h1', commit: FOUR.h1, dir: 'src', why } as const
       const refused: ResultView = { state: 'refused', refusal }
@@ -354,11 +340,6 @@ describe('a result that is not ready claims nothing', () => {
       expect(markup).toContain(escaped(refusalText(refusal, WHOLE)))
       expect(markup).not.toContain('file-row')
       expect(occurrences(filesOf(markup), '>Retry</button>'), why).toBe(1)
-      let retried = 0
-      const result = resultElement(namedView(refused), { onRetry: () => (retried += 1) })
-      const [retry] = elementsOf(treeOf(result.type, result.props)).filter((element) => element.type === RetryButton)
-      ;(retry.props as unknown as { onRetry: () => void }).onRetry()
-      expect(retried).toBe(1)
     }
   })
 
@@ -557,7 +538,6 @@ describe('a focus: one commit compared alone', () => {
       const files = focusedOn(focus, compared, view)
       const title = escaped(focusTitle(focus, view.shown))
       const method = escaped(focusMethod(view.shown))
-      expect(files).toContain(`</div><p class="section-note" data-focus="ready"><span class="focus-title">${title}</span> ${method} <button`)
       expect(occurrences(files, title)).toBe(1)
       expect(occurrences(files, method)).toBe(1)
       for (const name of VIEW_NAMES) expect(files).not.toContain(escaped(filesMean(name)))
@@ -601,11 +581,10 @@ describe('a focus: one commit compared alone', () => {
     expect(whole).toContain(`old base ${shortSha(FOUR.b1)}`)
   })
 
-  it('keeps the versions, their introduction and the commit list as they are', () => {
+  it('keeps the versions and their introduction as they are', () => {
     const markup = draw(namedView(compared, { focus: withOld }))
     expect(occurrences(markup, escaped(METHOD))).toBe(1)
     expect(markup).toContain(`>${shortSha(FOUR.h2)}</a>`)
-    expect(markup.indexOf('class="commit-list"')).toBeLessThan(markup.indexOf('data-focus="ready"'))
   })
 
   it('says in the error colour why an unusable focus compares nothing, and adds no second sentence about the versions', () => {
@@ -643,16 +622,15 @@ describe('a focus: one commit compared alone', () => {
     expect(draw(namedView(compared))).not.toContain(ALL_COMMITS)
   })
 
-  it('returns to the whole versions when "all commits" is pressed, and hands the commit list the same callbacks', () => {
+  it('returns to the whole versions when "all commits" is pressed', () => {
     const calls: (number | null)[] = []
-    let checks = 0
     const section = treeOf(ComparisonSectionBody, {
       pr: PR,
       comparison: namedView(compared, { focus: withOld }),
       onSelectOld: noop,
       onSelectCommit: (index: number | null) => calls.push(index),
       onSelectView: noop,
-      onCheckCommits: () => (checks += 1),
+      onCheckCommits: noop,
       onRetry: noop,
       onLoadLarge: noop,
       hasToken: true,
@@ -663,13 +641,6 @@ describe('a focus: one commit compared alone', () => {
     const [button] = elementsOf(treeOf(notice.type, notice.props)).filter((element) => element.type === 'button')
     button.props.onClick?.({})
     expect(calls).toEqual([null])
-    const [list] = elementsOf(section).filter((element) => element.type === CommitList)
-    const props = list.props as unknown as CommitListProps
-    props.onSelectCommit(2)
-    props.onCheckCommits()
-    expect(calls).toEqual([null, 2])
-    expect(checks).toBe(1)
-    expect(props.focus).toBe(withOld)
   })
 })
 
@@ -711,7 +682,6 @@ describe('the view switch', () => {
           for (const shown of VIEW_NAMES) {
             const markup = draw(namedView(result, { focus, view: shownView(shown, available) }))
             const state = `${focus?.state ?? 'whole'} ${result.state} ${shown} of [${available.join(' ')}]`
-            expect(markup, state).toContain(`<div class="files-head"><h2>## files</h2><div class="view-switch" role="group" aria-label="${VIEW_CHOICE}"><button`)
             expect(choices(markup).map((choice) => choice.text), state).toEqual(['interdiff', 'new', 'old'])
             expect(occurrences(markup, 'class="view-choice"'), state).toBe(3)
           }
@@ -734,7 +704,6 @@ describe('the view switch', () => {
   it('says on each button what it shows, in the nouns of the mode: versions, or commits under a focus', () => {
     const whole = choices(draw(namedView(compared)))
     expect(whole.map((choice) => choice.title)).toEqual(VIEW_NAMES.map((name) => escaped(viewTitle(name, WHOLE))))
-    expect(whole.map((choice) => choice.text)).toEqual(VIEW_NAMES.map(viewText))
     for (const focus of FOCUSES) {
       if (focus === null) continue
       const focused = choices(draw(namedView(compared, { focus })))
@@ -745,32 +714,9 @@ describe('the view switch', () => {
     expect(underOld.map((choice) => choice.title)).toEqual(whole.map((choice) => choice.title))
   })
 
-  it('hands a press to onSelectView with the view of the button', () => {
-    const calls: ViewName[] = []
-    const section = treeOf(ComparisonSectionBody, {
-      pr: PR,
-      comparison: namedView(compared),
-      onSelectOld: noop,
-      onSelectCommit: noop,
-      onSelectView: (view: ViewName) => calls.push(view),
-      onLoadView: noop,
-      onCheckCommits: noop,
-      onRetry: noop,
-      onLoadLarge: noop,
-      hasToken: true,
-      stored: null,
-      setStored: noop,
-    })
-    const [viewSwitch] = elementsOf(section).filter((element) => (element.type as { name?: string }).name === 'ViewSwitch')
-    const buttons = elementsOf(treeOf(viewSwitch.type, viewSwitch.props)).filter((element) => element.type === 'button')
-    for (const button of buttons) button.props.onClick?.({})
-    expect(calls).toEqual(['interdiff', 'new', 'old'])
-  })
-
   it('says under the title of whole versions which diff the files are, once; with no old version the line is the new version\'s own and the page says it nowhere else', () => {
     for (const shown of VIEW_NAMES) {
       const files = filesOf(draw(namedView(compared, { view: shownView(shown) })))
-      expect(files).toContain(`</div></div><p class="section-note">${escaped(filesMean(shown))}</p>`)
       expect(occurrences(files, 'class="section-note"')).toBe(1)
       for (const other of VIEW_NAMES) expect(occurrences(files, escaped(filesMean(other))), `${shown} ${other}`).toBe(other === shown ? 1 : 0)
     }

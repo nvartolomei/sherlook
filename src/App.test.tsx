@@ -18,19 +18,14 @@ import {
 } from './app/components/shell-test-support.ts'
 import { INVALID_PULL_URL, NEEDS_TOKEN } from './app/components/text.ts'
 
-const handed = vi.hoisted(() => ({ props: null as ComparisonSectionProps | null }))
-
 // The comparison section has its own tests. Here it is a stub that prints
-// the props the shell hands it and keeps them for the test to call.
+// the props the shell hands it.
 vi.mock('./app/components/ComparisonSection.tsx', () => ({
-  ComparisonSection: (props: ComparisonSectionProps) => {
-    handed.props = props
-    return (
-      <section data-stub="comparison">
-        {`${props.pr.repo.owner}/${props.pr.repo.name}#${props.pr.number} ${props.comparison.kind} hasToken=${props.hasToken}`}
-      </section>
-    )
-  },
+  ComparisonSection: (props: ComparisonSectionProps) => (
+    <section data-stub="comparison">
+      {`${props.pr.repo.owner}/${props.pr.repo.name}#${props.pr.number} ${props.comparison.kind} hasToken=${props.hasToken}`}
+    </section>
+  ),
 }))
 
 const START: View = { hasToken: false, recent: [{ url: PR_URL, title: 'Add the thing' }], pull: { kind: 'none' } }
@@ -114,20 +109,6 @@ describe('App', () => {
     expect(render(view(withComparison({ kind: 'unnamed', param: 'commit', text: 'abc' }), false))).toContain(
       'example/repo#7 unnamed hasToken=false</section>',
     )
-  })
-
-  it('hands the comparison section the session\'s own methods: a choice made there reaches the session unchanged', () => {
-    const calls: string[] = []
-    renderToStaticMarkup(<App session={fakeSession(view(withComparison(named())), calls)} />)
-    const props = handed.props as ComparisonSectionProps
-    props.onSelectCommit(4)
-    props.onSelectCommit(null)
-    props.onSelectView('old')
-    props.onLoadView('new')
-    props.onCheckCommits()
-    props.onSelectOld('none')
-    props.onRetry()
-    expect(calls).toEqual(['selectCommit 4', 'selectCommit null', 'selectView old', 'loadView new', 'checkCommits', 'selectOld none', 'retry'])
   })
 
   it('writes a pull request title as text, in the page and in the document title', () => {

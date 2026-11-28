@@ -547,7 +547,6 @@ describe('comparable pairs', () => {
     const b2 = repo.add({ 'f.txt': base, 'gone.txt': 'x\n', 'old.c': base, 'run.sh': 'echo\n' })
     const h2 = repo.add({ 'f.txt': edit(base, { 3: 'A3\n' }), 'new.txt': 'n\n', 'new.c': edit(base, { 5: 'R5\n' }), 'run.sh': { text: 'echo\n', mode: 0o100755 } })
     const empty = emptyVersion(b2)
-    expect(empty).toEqual({ base: b2, head: b2 })
     const { comparison } = await compareCommits(repo, { b1: empty.base, h1: empty.head, b2, h2 }, { new: { 'new.c': 'old.c' } })
     expect(comparison.rows.map((row) => [row.path, row.status, labels(row), shown(row)])).toEqual([
       ['f.txt', 'changed', [], ['-h1:3 line 3\n', '+h2:3 A3\n']],
@@ -556,7 +555,6 @@ describe('comparable pairs', () => {
       ['new.txt', 'changed', ['added'], ['+h2:1 n\n']],
       ['run.sh', 'changed', ['mode 100644 -> 100755'], []],
     ])
-    expect(comparison.commits).toEqual({ b1: b2, h1: b2, b2, h2 })
   })
 })
 

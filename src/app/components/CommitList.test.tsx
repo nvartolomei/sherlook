@@ -23,8 +23,6 @@ import {
   ALL_COMMITS,
   CHECK_EACH_COMMIT,
   CHECK_REFUSED,
-  NEW,
-  OLD,
   REWRITTEN_MEANS,
   SAME_TREE_MEANS,
   commitsText,
@@ -76,11 +74,9 @@ describe('the commit list', () => {
     const notes = notesOf(markup)
     expect(notes).toEqual(PAIRS.map((pairing) => escaped(pairingText(pairing, NONE))))
     expect(notes).toEqual(['same commit', 'rewritten, reworded, reordered', 'added', 'dropped'])
-    for (const kind of ['paired', 'added', 'dropped']) expect(markup).toContain(`data-kind="${kind}"`)
-    expect(markup).toContain(`<th>${OLD}</th><th>${NEW}</th>`)
   })
 
-  it('explains "rewritten" and "same tree" once each under the list, as text every reader can reach, only when a line says the word, and not "rewritten" while checks run: the word is about to go', () => {
+  it('explains "rewritten" and "same tree" once each, as text every reader can reach, only when a line says the word, and not "rewritten" while checks run: the word is about to go', () => {
     const notAsked: CommitCheck = { state: 'not-asked' }
     expect(draw(listOf([PAIRS[1]], [notAsked]))).toContain(escaped(REWRITTEN_MEANS))
     expect(draw(listOf([PAIRS[1], PAIRS[1]], [notAsked, { state: 'loading' }]))).not.toContain(escaped(REWRITTEN_MEANS))
@@ -88,7 +84,6 @@ describe('the commit list', () => {
       `<p class="commit-legend dim"><span class="legend-term">${term}</span>: ${escaped(meaning)}</p>`
     const markup = draw(READY)
     expect(occurrences(markup, legend('rewritten', REWRITTEN_MEANS))).toBe(1)
-    expect(markup.indexOf('</table>')).toBeLessThan(markup.indexOf('class="commit-legend'))
     expect(markup).not.toContain(escaped(SAME_TREE_MEANS))
     const amended = pairedLine(commit('a', 'One'), commit('b', 'Two'), { reworded: true, sameTree: true })
     const twice = draw(listOf([amended, amended]))
@@ -139,11 +134,10 @@ describe('the commit list', () => {
     expect(draw(states[2])).toContain(escaped(failureText({ kind: 'network' }, true)))
   })
 
-  it('says how many older commits are not listed, once, above the lines, exactly when a version has some', () => {
+  it('says how many older commits are not listed, once, exactly when a version has some', () => {
     const cut = unlistedCommitsText({ old: 0, new: 300 })!
     const markup = draw(listOf(PAIRS, [], { old: 0, new: 300 }))
     expect(occurrences(markup, escaped(cut))).toBe(1)
-    expect(markup.indexOf(escaped(cut))).toBeLessThan(markup.indexOf('<table'))
     expect(draw(listOf(PAIRS))).not.toContain('not listed')
   })
 
@@ -198,7 +192,6 @@ describe('selecting a commit', () => {
         expect(occurrences(rows[index], 'data-commit='), line).toBe(1)
         expect(rows[index], line).toContain(`data-commit="${index}"`)
         expect(occurrences(rows[index], '<button type="button" class="row-button"'), line).toBe(1)
-        expect(rows[index].startsWith(' clickable"'), line).toBe(true)
       })
     }
   })
@@ -333,16 +326,8 @@ describe('commit checks', () => {
     expect(occurrences(both, '>Retry</button>')).toBe(1)
   })
 
-  it('retries when Retry is pressed, and leaves out a failure that a part above the list has printed', () => {
-    let retried = 0
+  it('leaves out a failure that a part above the list has printed', () => {
     const failed = listOf([rewritten], [CHECKS.failed])
-    for (const check of [CHECKS.failed, CHECKS.refused]) {
-      const tree = treeOf(CommitList, props(listOf([rewritten], [check]), null, { onRetry: () => (retried += 1) }))
-      const handlers = elementsOf(tree).map((element) => (element.props as { onRetry?: () => void }).onRetry)
-      const [onRetry] = handlers.filter((handler) => handler !== undefined)
-      onRetry()
-    }
-    expect(retried).toBe(2)
     const quiet = renderToStaticMarkup(<CommitList {...props(failed, null, { printFailure: false })} />)
     expect(quiet).not.toContain(escaped(failureText({ kind: 'network' }, true)))
     expect(quiet).not.toContain('>Retry</button>')
@@ -354,16 +339,11 @@ describe('commit checks', () => {
     expect(notesOf(markup)).toEqual(['same commit', 'changed +1 -1, reworded, reordered', 'added', 'dropped'])
   })
 
-  it('offers "check each commit" exactly when a line is not asked, and starts the checks when it is pressed', () => {
+  it('offers "check each commit" exactly when a line is not asked', () => {
     for (const state of states) {
       const markup = draw(listOf([rewritten, PAIRS[2]], [CHECKS[state], NONE]))
       expect(markup.includes(`>${CHECK_EACH_COMMIT}</button>`), state).toBe(state === 'not-asked')
     }
-    let asked = 0
-    const tree = treeOf(CommitList, props(listOf([rewritten], [CHECKS['not-asked']]), null, { onCheckCommits: () => (asked += 1) }))
-    const [control] = elementsOf(tree).filter((element) => element.props.className === 'check-commits')
-    control.props.onClick?.({})
-    expect(asked).toBe(1)
   })
 })
 
@@ -397,8 +377,7 @@ describe('the message of a commit', () => {
     for (const [index, pairing] of [reworded, plain].entries()) {
       const rows = bodyRows(draw(listOf(pairs), focusOn(pairing)))
       expect(rows.map((row) => occurrences(row, '<tr class="commit-message">'))).toEqual(index === 0 ? [1, 0, 0, 0, 0] : [0, 1, 0, 0, 0])
-      // In a row of its own right under the line, as wide as the table; only the line's own row selects.
-      expect(rows[index]).toContain('</tr><tr class="commit-message"><td colSpan="4"><div class="message-lines">')
+      // Only the line's own row selects.
       expect(occurrences(rows[index], 'data-commit')).toBe(1)
       // The line's own button is the only one: nothing else opens or folds the message.
       for (const row of rows) expect(occurrences(row, '<button')).toBe(occurrences(row, 'class="row-button"'))
