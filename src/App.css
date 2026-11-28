@@ -953,7 +953,7 @@ label {
 
 .hunks-lines {
   display: grid;
-  grid-template-columns: minmax(100%, max-content);
+  grid-template-columns: minmax(max-content, 1fr);
   overflow-x: auto;
   padding-bottom: 4px;
   tab-size: 4;
