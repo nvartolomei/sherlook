@@ -1,0 +1,10 @@
+# Pages sends Access-Control-Allow-Origin: * by default.
+# React sets the style prop one property at a time on element.style, which style-src does not check.
+# worker-src falls back to script-src; base-uri, form-action and frame-ancestors have no fallback.
+# vite dev and vite preview ignore this file, so a blocked load shows only on Pages.
+# Vite inlines small imported images as data: URIs, which img-src blocks; keep images in public/.
+/*
+  ! Access-Control-Allow-Origin
+  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src https://api.github.com; worker-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types 'none'
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Resource-Policy: same-origin
