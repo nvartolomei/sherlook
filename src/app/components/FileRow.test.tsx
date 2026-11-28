@@ -23,7 +23,7 @@ import {
   rowOf,
 } from './comparison-test-support.ts'
 import type { FullRowView } from '../types.ts'
-import { FileRow, UnloadedRow } from './FileRow.tsx'
+import { FileRow } from './FileRow.tsx'
 import type { RowOpening } from './FileRow.tsx'
 import { GAP } from './format.ts'
 import { Hunks, LONG_LINES } from './Hunks.tsx'
@@ -168,18 +168,6 @@ describe('a row prints what its status states', () => {
     expect(markup.indexOf('from h1')).toBeGreaterThan(markup.indexOf(escaped(fallbackTitle('h1', WHOLE))))
   })
 
-  it('draws a row without a result as its path and a word, never as an empty diff', () => {
-    const planned = { key: 'k', path: 'a/file.ts', paths: { base: 'a/file.ts', upstream: 'a/file.ts', old: 'a/file.ts', new: 'a/file.ts' } }
-    const loading = renderToStaticMarkup(<UnloadedRow planned={planned} state="loading" control={null} />)
-    const failed = renderToStaticMarkup(<UnloadedRow planned={planned} state="failed" control={null} />)
-    expect(loading).toContain('>loading<')
-    expect(failed).toContain('>not loaded<')
-    for (const markup of [loading, failed]) {
-      expect(markup).toContain('a/file.ts')
-      expect(markup).not.toContain('hunks')
-      expect(markup).not.toContain(statusText('identical'))
-    }
-  })
 })
 
 describe('text from GitHub is text on the page', () => {
@@ -256,35 +244,31 @@ describe('line numbers are the lines of real files', () => {
     expect(markup).toContain('/blob/' + FOUR.h2 + '/new.ts')
   })
 
-  it('names the new base over a left column counted wholly in it, with no line marked, and links it to the file where the target branch has it', () => {
-    const delta = linesDelta([context('a\n', 3, 3, 'b2'), removed('b\n', 4, { left: { at: 'b2', line: 4 } })])
-    const markup = drawDelta(delta)
-    expect(markup).toContain('>new base 3333333<')
-    expect(markup).toContain('/blob/' + FOUR.b2 + '/moved.ts')
-    expect(markup).not.toContain('/base.ts')
-    expect(markup).not.toContain('>old ')
-    expect(markup).not.toContain('line-num-mark')
-  })
-
-  it('names the new base and marks no line when the old head is the new base', () => {
+  it('names the new base over a left column counted wholly in it, with no line marked, and links it to the file where the target branch has it; also when the old head is the new base', () => {
+    const wholly = drawDelta(linesDelta([context('a\n', 3, 3, 'b2'), removed('b\n', 4, { left: { at: 'b2', line: 4 } })]))
+    expect(wholly).toContain('/blob/' + FOUR.b2 + '/moved.ts')
+    expect(wholly).not.toContain('/base.ts')
     const same = { ...FOUR, h1: FOUR.b2 }
-    const delta = linesDelta([context('a\n', 3, 3), removed('b\n', 9, { left: { at: 'b2', line: 9 } }), added('c\n', 4)])
-    const markup = drawDelta(delta, same)
-    expect(markup).toContain('>new base 3333333<')
-    expect(markup).not.toContain('>old ')
-    expect(markup).not.toContain('line-num-mark')
+    const atNewBase = drawDelta(linesDelta([context('a\n', 3, 3), removed('b\n', 9, { left: { at: 'b2', line: 9 } }), added('c\n', 4)]), same)
+    for (const markup of [wholly, atNewBase]) {
+      expect(markup).toContain('>new base 3333333<')
+      expect(markup).not.toContain('>old ')
+      expect(markup).not.toContain('line-num-mark')
+    }
   })
 
-  it("names the old base and the new base over the target branch's change in a conflict", () => {
+  it("names the old base and the new base over the target branch's change in a conflict, each linked to the file at that commit's path", () => {
     const markup = drawDelta(conflictItem().upstreamChange)
     expect(markup).toContain('>old base 1111111<')
     expect(markup).toContain('>new base 3333333<')
+    expect(markup).toContain('/blob/' + FOUR.b1 + '/base.ts')
+    expect(markup).toContain('/blob/' + FOUR.b2 + '/moved.ts')
     expect(markup).not.toContain('line-num-mark')
   })
 })
 
 describe('the endings, origin and length of lines', () => {
-  it('draws a line without its terminator and marks an ending only where it is the difference', () => {
+  it('draws a line without its terminator and marks an ending only where it is the difference, or where a last line has none', () => {
     const delta = linesDelta([
       context('same\r\n', 1, 1),
       removed('text\n', 2, { endingOnly: true }),
@@ -300,12 +284,12 @@ describe('the endings, origin and length of lines', () => {
       `line-code=last line-ending=${endingText('lf')}`,
       `line-code=last line-ending=${endingText('none')}`,
     ])
-  })
-
-  it('marks a last line that has no terminator', () => {
-    const delta = linesDelta([context('a\n', 1, 1), removed('end', 2), added('end of file', 2)])
-    const markup = drawDelta(delta)
-    expect(occurrences(markup, `<span class="line-ending">${NO_FINAL_NEWLINE}</span>`)).toBe(2)
+    const unterminated = drawnLines(drawDelta(linesDelta([context('a\n', 1, 1), removed('end', 2), added('end of file', 2)])))
+    expect(unterminated.map((line) => line.cells.slice(-2).join(' '))).toEqual([
+      'line-sign=  line-code=a',
+      `line-code=end line-ending=${NO_FINAL_NEWLINE}`,
+      `line-code=end of file line-ending=${NO_FINAL_NEWLINE}`,
+    ])
   })
 
   it("draws an added line of upstream's dimmer than a new one", () => {

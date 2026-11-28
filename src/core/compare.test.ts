@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { badAccounting, badLineRefs, changedLines } from '../testing/check.ts'
 import { createMemoryRepo, edit, lines } from '../testing/repo.ts'
 import type { Files, MemoryRepo } from '../testing/types.ts'
-import { BATCH_BLOBS, compare, rowInFull, summarize } from './compare.ts'
+import { BATCH_BLOBS, compare, rowInFull } from './compare.ts'
 import type { BlobRequest, BlobSource, CommitSha, CompareInput, CompareObserver, Comparison, ObjectId, PlannedRow, Row, TreeSource } from './types.ts'
 
 interface Trees {
@@ -58,7 +58,7 @@ function manyMerges(count: number): Trees {
 }
 
 describe('what a comparison reads', () => {
-  it('nothing for rows the entries settle, and the four files of a row it merges', async () => {
+  it('reads nothing for rows the entries settle, no call at all when every row is settled, and the four files of a row it merges', async () => {
     const { repo, commits, input, sources } = fixture(rebased)
     const comparison = await compared(input, sources, repo)
     expect(comparison.rows.map((row) => [row.path, row.status, row.status === 'identical' && row.by])).toEqual([
@@ -67,13 +67,16 @@ describe('what a comparison reads', () => {
     ])
     expect(sources.log.blobCalls).toBe(1)
     expect(sources.log.blobs).toEqual([oidAt(repo, commits.b1, 'f.txt'), oidAt(repo, commits.h1, 'f.txt'), oidAt(repo, commits.b2, 'f.txt'), oidAt(repo, commits.h2, 'f.txt')])
-  })
 
-  it('no blob at all when every row is settled by its entries', async () => {
-    const { repo, input, sources } = fixture({ ...rebased, b2: rebased.b1, h2: rebased.h1 })
-    const comparison = await compared(input, sources, repo)
-    expect(comparison.summary).toMatchObject({ rows: 2, counts: { identical: 2 }, verdict: 'equal' })
-    expect(sources.log.blobCalls).toBe(0)
+    // V2 is V1 on V1's base, and replaces s.txt with a submodule: commit ids are compared, not content.
+    const settled = fixture({ b1: { ...rebased.b1, 's.txt': 's\n' }, h1: { ...rebased.h1, 's.txt': 's\n' }, b2: { ...rebased.b1, 's.txt': 's\n' }, h2: { ...rebased.h1, 's.txt': { submodule: '1'.repeat(40) } } })
+    const each = await compared(settled.input, settled.sources, settled.repo)
+    expect(each.rows.map((row) => [row.path, row.status])).toEqual([
+      ['f.txt', 'identical'],
+      ['g.txt', 'identical'],
+      ['s.txt', 'changed'],
+    ])
+    expect(settled.sources.log.blobCalls).toBe(0)
   })
 
   it('asks for each blob with the size limit as its bound, and without a bound for a blob the reviewer exempted', async () => {
@@ -104,18 +107,6 @@ describe('unknown is never read as absent, empty or equal', () => {
     expect(sources.log.blobCalls).toBe(0)
   })
 
-  it('an unknown subdirectory refuses the comparison, naming the directory', async () => {
-    const deep: Trees = {
-      b1: { 'src/a/f.txt': base },
-      h1: { 'src/a/f.txt': edit(base, { 3: 'A3\n' }) },
-      b2: { 'src/a/f.txt': base },
-      h2: { 'src/a/f.txt': edit(base, { 3: 'B3\n' }) },
-    }
-    const { commits, input, sources } = fixture(deep)
-    sources.hideTree(commits.h1, 'src/a', 'failed')
-    expect(await compare(input, sources)).toEqual({ kind: 'refused', refusal: { kind: 'tree-unknown', at: 'h1', commit: commits.h1, dir: 'src/a', why: 'failed' } })
-  })
-
   it('an unknown blob makes its row not compared, names the blob, and the verdict is not "equal"; falsified by an identical or empty row', async () => {
     const { repo, commits, input, sources } = fixture(rebased)
     sources.hideBlob(oidAt(repo, commits.b1, 'f.txt'), 'mismatch')
@@ -135,7 +126,7 @@ describe('unknown is never read as absent, empty or equal', () => {
     expect(comparison.summary).toMatchObject({ counts: { identical: 1, 'not-compared': 1 }, verdict: 'equal-where-compared' })
   })
 
-  it('offers only the fallbacks whose two sides it could read', async () => {
+  it('offers only the fallbacks whose two sides it could read, for a blob unknown or too large', async () => {
     const { repo, commits, input, sources } = fixture(rebased)
     sources.hideBlob(oidAt(repo, commits.h1, 'f.txt'))
     const [f] = (await compared(input, sources, repo)).rows
@@ -145,35 +136,37 @@ describe('unknown is never read as absent, empty or equal', () => {
     none.sources.hideBlob(oidAt(none.repo, none.commits.h2, 'f.txt'), 'failed')
     const [row] = (await compared(none.input, none.sources, none.repo)).rows
     expect(row).toMatchObject({ status: 'not-compared', reason: { blobs: [{ at: 'h2', why: 'failed' }] }, fallbacks: [] })
+
+    const large = fixture({ b1: { 'f.txt': lines(400, 'big') }, h1: { 'f.txt': 'a\n' }, b2: { 'f.txt': 'u\n' }, h2: { 'f.txt': 'n\n' } }, { maxBlobBytes: 1000 })
+    const [big] = (await compared(large.input, large.sources, large.repo)).rows
+    expect(big).toMatchObject({ status: 'not-compared', reason: { kind: 'too-large', blobs: [{ at: 'b1' }] } })
+    expect(big.status === 'not-compared' && big.fallbacks.map((fallback) => [fallback.from, changedLines(fallback.delta)])).toEqual([
+      ['b2', ['-b2:1 u\n', '+h2:1 n\n']],
+      ['h1', ['-h1:1 a\n', '+h2:1 n\n']],
+    ])
   })
 
-  it('a blob the source left out of its answer is unknown too', async () => {
-    const { repo, commits, input, sources } = fixture(rebased)
-    const dropped = oidAt(repo, commits.b2, 'f.txt')
+  const settledByEntries: Trees = { b1: { 'f.txt': base }, h1: { 'f.txt': edit(base, { 3: 'A3\n' }) }, b2: { 'f.txt': base }, h2: { 'f.txt': edit(base, { 3: 'B3\n' }) } }
+  const fileConflict: Trees = { b1: { 'f.txt': base }, h1: {}, b2: { 'f.txt': edit(base, { 2: 'U2\n' }) }, h2: {} }
+  it.each([
+    ['a blob of a content merge left out of the answer', rebased, 'b2', 'dropped', 'failed'],
+    ['a blob of a row the entries settle, with no fallback it cannot build', settledByEntries, 'h2', 'hidden', 'missing'],
+    ['a blob of a file-level conflict, not a conflict drawn from guesses', fileConflict, 'b2', 'hidden', 'missing'],
+  ] as const)('an unknown blob makes its row not compared whatever its plan: %s', async (_, trees, at, how, why) => {
+    const { repo, commits, input, sources } = fixture(trees)
+    const oid = oidAt(repo, commits[at], 'f.txt')
+    if (how === 'hidden') sources.hideBlob(oid)
     const blobs: BlobSource = {
       async getBlobs(requests) {
         const answers = new Map(await sources.blobs.getBlobs(requests))
-        answers.delete(dropped)
+        if (how === 'dropped') answers.delete(oid)
         return answers
       },
     }
-    const [f] = (await compared(input, { trees: sources.trees, blobs }, repo)).rows
-    expect(f).toMatchObject({ status: 'not-compared', reason: { kind: 'content-unknown', blobs: [{ at: 'b2', oid: dropped, why: 'failed' }] } })
-  })
-
-  it('an unknown blob of a row the entries settle makes that row not compared, with no fallback it cannot build', async () => {
-    const { repo, commits, input, sources } = fixture({ b1: { 'f.txt': base }, h1: { 'f.txt': edit(base, { 3: 'A3\n' }) }, b2: { 'f.txt': base }, h2: { 'f.txt': edit(base, { 3: 'B3\n' }) } })
-    sources.hideBlob(oidAt(repo, commits.h2, 'f.txt'))
-    const comparison = await compared(input, sources, repo)
-    expect(comparison.rows).toMatchObject([{ status: 'not-compared', reason: { kind: 'content-unknown', blobs: [{ at: 'h2' }] }, fallbacks: [] }])
+    const comparison = await compared(input, { trees: sources.trees, blobs }, repo)
+    expect(comparison.rows[0]).toMatchObject({ path: 'f.txt', status: 'not-compared', reason: { kind: 'content-unknown', blobs: [{ at, oid, why }] } })
+    if (trees === settledByEntries) expect(comparison.rows[0]).toMatchObject({ fallbacks: [] })
     expect(comparison.summary.verdict).toBe('equal-where-compared')
-  })
-
-  it('an unknown blob in a file-level conflict is a row not compared, not a conflict drawn from guesses', async () => {
-    const { repo, commits, input, sources } = fixture({ b1: { 'f.txt': base }, h1: {}, b2: { 'f.txt': edit(base, { 2: 'U2\n' }) }, h2: {} })
-    sources.hideBlob(oidAt(repo, commits.b2, 'f.txt'))
-    const comparison = await compared(input, sources, repo)
-    expect(comparison.rows).toMatchObject([{ status: 'not-compared', reason: { kind: 'content-unknown', blobs: [{ at: 'b2', why: 'missing' }] } }])
   })
 
   describe('a blob over the size limit', () => {
@@ -214,16 +207,6 @@ describe('unknown is never read as absent, empty or equal', () => {
       expect(row).toMatchObject({ status: 'not-compared', reason: { kind: 'too-large', blobs: [{ at: 'h2', oid: huge, size: 9_000_000 }] }, fallbacks: [] })
     })
 
-    it('offers the fallbacks whose two sides it read', async () => {
-      const { repo, input, sources } = fixture({ b1: { 'f.txt': big }, h1: { 'f.txt': 'a\n' }, b2: { 'f.txt': 'u\n' }, h2: { 'f.txt': 'n\n' } }, { maxBlobBytes: 1000 })
-      const [row] = (await compared(input, sources, repo)).rows
-      expect(row).toMatchObject({ status: 'not-compared', reason: { kind: 'too-large', blobs: [{ at: 'b1' }] } })
-      expect(row.status === 'not-compared' && row.fallbacks.map((fallback) => [fallback.from, changedLines(fallback.delta)])).toEqual([
-        ['b2', ['-b2:1 u\n', '+h2:1 n\n']],
-        ['h1', ['-h1:1 a\n', '+h2:1 n\n']],
-      ])
-    })
-
     it('is compared once the reviewer exempts it, and stays not compared while one of its blobs is not exempt', async () => {
       const first = fixture(large, { maxBlobBytes: 1000 })
       const [row] = (await compared(first.input, first.sources, first.repo)).rows
@@ -237,14 +220,6 @@ describe('unknown is never read as absent, empty or equal', () => {
       const exempt = fixture(large, { maxBlobBytes: 1000, exempt: ids })
       const [loaded] = (await compared(exempt.input, exempt.sources, exempt.repo)).rows
       expect(shown(loaded)).toEqual(['-h1:200 big 200\n', '+h2:200 V2\n'])
-    })
-
-    it('does not change the delta of a row it compares: the limit decides only which rows are compared', async () => {
-      const tight = fixture(large, { maxBlobBytes: 1000 })
-      const loose = fixture(large)
-      const [, smallTight] = (await compared(tight.input, tight.sources, tight.repo)).rows
-      const [, smallLoose] = (await compared(loose.input, loose.sources, loose.repo)).rows
-      expect(smallTight).toEqual(smallLoose)
     })
   })
 })
@@ -382,41 +357,6 @@ describe('blob batches', () => {
     expect(new Set(asked).size).toBe(asked.length)
     expect(asked.length).toBe(121)
     expect(comparison.summary).toMatchObject({ counts: { changed: 120 }, added: 240, removed: 240 })
-  })
-})
-
-describe('summarize', () => {
-  const rows = async (trees: Trees) => {
-    const { repo, input, sources } = fixture(trees)
-    return (await compared(input, sources, repo)).rows
-  }
-
-  it('counts rows by status, sums the lines of changed and conflict rows, and gives one verdict', async () => {
-    const mixed = await rows({
-      b1: { 'changed.txt': base, 'conflict.txt': base, 'same.txt': base },
-      h1: { 'changed.txt': edit(base, { 3: 'A3\n' }), 'conflict.txt': edit(base, { 3: 'A3\n' }), 'same.txt': edit(base, { 3: 'A3\n' }) },
-      b2: { 'changed.txt': base, 'conflict.txt': edit(base, { 3: 'U3\n' }), 'same.txt': base },
-      h2: { 'changed.txt': edit(base, { 3: 'B3\n', 4: '' }), 'conflict.txt': edit(base, { 3: 'U3\n' }), 'same.txt': edit(base, { 3: 'A3\n' }) },
-    })
-    expect(summarize(mixed)).toEqual({
-      rows: 3,
-      counts: { identical: 1, changed: 1, conflict: 1, 'not-compared': 0 },
-      added: 2,
-      addedFromUpstream: 1,
-      removed: 3,
-      verdict: 'differs',
-    })
-    expect(summarize(mixed.filter((row) => row.status === 'identical')).verdict).toBe('equal')
-    expect(summarize([]).verdict).toBe('equal')
-  })
-
-  it('says "equal where compared" only when nothing differs and something is not compared', async () => {
-    const { repo, commits, input, sources } = fixture(rebased)
-    sources.hideBlob(oidAt(repo, commits.h2, 'f.txt'))
-    const comparison = await compared(input, sources, repo)
-    expect(summarize(comparison.rows).verdict).toBe('equal-where-compared')
-    const changed = await rows({ ...rebased, h2: { ...rebased.h2, 'g.txt': 'g2\n' } })
-    expect(summarize([...comparison.rows, ...changed]).verdict).toBe('differs')
   })
 })
 

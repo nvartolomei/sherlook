@@ -82,14 +82,17 @@ export interface RowSwitchProps {
   /// The view the row is set to while its row is on its way and `shown` is drawn in its place.
   readonly waiting: ViewName | null
   readonly available: readonly ViewName[]
+  /// True when the row is set to another view than the files title line's:
+  /// the switch, and the header it stands in, then stand out.
+  readonly own?: boolean
   /// The nouns of the mode, as the title line's buttons say them.
   readonly words: Words
   readonly onFlip: (view: ViewName) => void
 }
 
-export function RowSwitch({ shown, waiting, available, words, onFlip }: RowSwitchProps): ReactNode {
+export function RowSwitch({ shown, waiting, available, own = false, words, onFlip }: RowSwitchProps): ReactNode {
   return (
-    <div className="row-switch" role="group" aria-label={ROW_VIEW_CHOICE}>
+    <div className="row-switch" role="group" aria-label={ROW_VIEW_CHOICE} data-own-view={own || undefined}>
       {VIEWS.map((name) => (
         <button
           key={name}

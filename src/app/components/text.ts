@@ -374,6 +374,10 @@ export const HISTORY_MEANS = "Every push to this pull request's branch, oldest f
 export const COMMITS_MEAN =
   'The commits each version adds to its base, old beside new. Click one to compare it alone and read its message.'
 
+/// Faint, in the screen of room under the files that keeps the page still
+/// when they get shorter.
+export const ROOM_LEFT_BLANK = 'This space is intentionally left blank.'
+
 /// Under the title of the files, when the whole versions are compared with each other.
 export const FILES_MEAN = 'Every file either version touches. What differs is drawn; the rest is listed as unchanged.'
 
@@ -1003,6 +1007,10 @@ export function labelText(label: RowLabel, words: Words): string {
     }
     case 'coarse':
       return 'large change: shown as one replaced block'
+    case 'only-new':
+      return `changed only by the new ${words.side}`
+    case 'only-old':
+      return `changed only by the old ${words.side}`
     default:
       return unreachable(label, 'unknown label')
   }

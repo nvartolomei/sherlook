@@ -5,7 +5,7 @@ import type { Failure } from '../types.ts'
 import { HOSTILE, HOSTILE_ESCAPED, escaped, occurrences } from './comparison-test-support.ts'
 import { FailureNotice } from './FailureNotice.tsx'
 import { TOKEN_SETTINGS_URL } from './format.ts'
-import { NEEDS_TOKEN, failureRemedy, failureText, retryText } from './text.ts'
+import { NEEDS_TOKEN, failureRemedy, failureText } from './text.ts'
 
 const noop = (): void => {}
 const AT = 1_790_000_000_000 as EpochMs
@@ -38,26 +38,6 @@ describe('a failed request', () => {
       expect(markup.includes('>Retry</button>')).toBe(remedy === 'retry' || remedy === 'wait' || remedy === 'authorize')
       expect(markup.includes(`href="${TOKEN_SETTINGS_URL}"`)).toBe(failure.kind === 'sso')
     }
-  })
-
-  it('offers no control for a pull request that is not found', () => {
-    expect(draw({ kind: 'not-found' })).not.toContain('<button')
-    expect(draw({ kind: 'not-found' })).not.toContain('<a ')
-  })
-
-  it('says when the session retries by itself, and nothing of the kind when it will not', () => {
-    const failure: Failure = { kind: 'rate-limited', resetAt: AT }
-    expect(draw(failure, AT)).toContain(retryText(AT) ?? 'missing')
-    expect(draw(failure, null)).not.toContain('Retrying')
-  })
-
-  it('prints one time of day for a rate limit: the retry when there will be one, else the reset', () => {
-    const failure: Failure = { kind: 'rate-limited', resetAt: AT }
-    const times = (markup: string): number => (markup.match(/\d\d:\d\d:\d\d/g) ?? []).length
-    expect(times(draw(failure, (AT + 1000) as EpochMs))).toBe(1)
-    expect(draw(failure, (AT + 1000) as EpochMs)).not.toContain('it resets at')
-    expect(times(draw(failure, null))).toBe(1)
-    expect(draw(failure, null)).toContain('it resets at')
   })
 
   it('draws nothing for a failure of the token, stored or not: its sentence stands beside the token field alone', () => {

@@ -24,6 +24,7 @@ import {
   NO_OLD_VERSION,
   OLD,
   OLD_VERSION_CHOICE,
+  ROOM_LEFT_BLANK,
   VIEWS,
   VIEW_CHOICE,
   WHOLE,
@@ -507,6 +508,9 @@ export function ComparisonSectionBody({
             onLoadLarge={onLoadLarge}
           />
         )}
+        <div className="files-room" aria-hidden="true">
+          {ROOM_LEFT_BLANK}
+        </div>
       </section>
     </section>
   )

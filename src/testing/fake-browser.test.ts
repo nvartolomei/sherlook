@@ -1,43 +1,28 @@
 import { describe, expect, it } from 'vitest'
-import { createFakeNavigation, createFakeSettings, createFakeTimers } from './fake-browser.ts'
+import { createFakeNavigation, createFakeTimers } from './fake-browser.ts'
 
 describe('createFakeNavigation', () => {
-  it('behaves as a tab does: push adds an entry and cuts the forward ones, replace adds none', () => {
-    const tab = createFakeNavigation('?a')
-    tab.push('?b')
-    tab.push('?c')
-    expect(tab.back()).toBe(true)
-    tab.replace('?b2')
-    tab.push('?d')
-    expect(tab.entries).toEqual(['?a', '?b2', '?d'])
-    expect(tab.search()).toBe('?d')
-    expect(tab.forward()).toBe(false)
-  })
-
-  it('Back at the first entry leaves the app: it reports false and tells no listener', () => {
+  it('behaves as a tab does: push adds an entry and cuts the forward ones, replace adds none; Back at the first entry leaves the app; only Back and Forward tell a listener', () => {
     const tab = createFakeNavigation('?a')
     let pops = 0
     const stop = tab.listen(() => {
       pops += 1
     })
     expect(tab.back()).toBe(false)
-    expect(pops).toBe(0)
     tab.push('?b')
+    tab.push('?c')
     expect(pops).toBe(0)
     expect(tab.back()).toBe(true)
-    expect([pops, tab.search()]).toEqual([1, '?a'])
+    expect([pops, tab.search()]).toEqual([1, '?b'])
+    tab.replace('?b2')
+    tab.push('?d')
+    expect(tab.entries).toEqual(['?a', '?b2', '?d'])
+    expect([pops, tab.search()]).toEqual([1, '?d'])
+    expect(tab.forward()).toBe(false)
+    expect(tab.back()).toBe(true)
     stop()
-    tab.forward()
-    expect(pops).toBe(1)
-  })
-})
-
-describe('createFakeSettings', () => {
-  it('gives back what was set', () => {
-    const settings = createFakeSettings('t')
-    settings.setRecent([{ url: 'u', title: 'x' }])
-    settings.setToken(null)
-    expect([settings.token(), settings.recent()]).toEqual([null, [{ url: 'u', title: 'x' }]])
+    expect(tab.forward()).toBe(true)
+    expect([pops, tab.search()]).toEqual([2, '?d'])
   })
 })
 

@@ -2,7 +2,6 @@ import { expect, it } from 'vitest'
 import type { TimelineEvent } from '../github/types.ts'
 import * as history from './index.ts'
 import { created, forced, inTimelineOrder, pushed, sha, snapshotOf, tell } from './scenario.ts'
-import type { HistoryModule } from './types.ts'
 
 function deepFreeze<T>(value: T): T {
   if (typeof value === 'object' && value !== null && !Object.isFrozen(value)) {
@@ -11,12 +10,6 @@ function deepFreeze<T>(value: T): T {
   }
   return value
 }
-
-it('exports the history module under the contract’s names and nothing else', () => {
-  const module: HistoryModule = history
-
-  expect(Object.keys(module).sort()).toEqual(['buildHistory', 'candidateTips', 'chooseBase', 'resolvePair'])
-})
 
 it('is pure: frozen inputs give the same answers, twice; a write to an input falsifies it', () => {
   const [A, B, C] = [1, 2, 3].map(sha)

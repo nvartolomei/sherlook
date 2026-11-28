@@ -1,5 +1,6 @@
 import type { CommitRole, RenameHints, RowLabel, RowPaths, RowSlots } from './types.ts'
 import type { TouchedPath } from './walk.ts'
+import { sameSlot } from './entries.ts'
 
 /// One file of the comparison before any content is read: where it stands in
 /// the four trees, and what the paths alone say about it.
@@ -10,6 +11,19 @@ export interface RowIdentity {
   readonly slots: RowSlots
   /// `renamed` or `moved`, or nothing.
   readonly labels: readonly RowLabel[]
+}
+
+/// Which one version alone changed the file, if one did: see the labels
+/// 'only-new' and 'only-old'. A version changed it when its head holds
+/// another entry than its base, or holds it at another path.
+export function sideLabels(row: RowIdentity): RowLabel[] {
+  const { o, a, u, n } = row.slots
+  const { base, upstream, old, new: next } = row.paths
+  const byOld = !sameSlot(o, a) || old !== base
+  const byNew = !sameSlot(u, n) || next !== upstream
+  if (!byOld && byNew && u !== null) return [{ kind: 'only-new' }]
+  if (byOld && !byNew && n !== null) return [{ kind: 'only-old' }]
+  return []
 }
 
 /// The rename hints of the three sides: V1 (B1 to H1), V2 (B2 to H2) and

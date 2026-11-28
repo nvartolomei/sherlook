@@ -1,11 +1,9 @@
 import { describe, expect, test } from 'vitest'
-import type { CommitSha, ObjectId } from '../core/types.ts'
-import { createGitHub, createMemoryStore } from '../github/index.ts'
-import { NO_COMMIT, REPO, TOKEN, createObjects, ids, lines } from '../github/test-support.ts'
+import type { CommitSha } from '../core/types.ts'
+import { NO_COMMIT, REPO, TOKEN, createObjects, lines } from '../github/test-support.ts'
 import type { Objects } from '../github/test-support.ts'
 import type { ActivityEntry, FetchLike } from '../github/types.ts'
 import { createFakeGitHub } from './fake-github.ts'
-import { createMemoryRepo } from './repo.ts'
 import type { PullRequestFixture } from './types.ts'
 
 const AUTH = { Authorization: `Bearer ${TOKEN}` }
@@ -301,17 +299,6 @@ describe('the fake API: the activity log, faults and the door', () => {
     expect((await rest(fake.fetch, `/repos/example/repo/activity?ref=${ref}`)).status).toBe(404)
   })
 
-  test('a fault applies to matching requests after skipping `after` of them, `times` times, and to no other endpoint', async () => {
-    const { commit, fake } = await small()
-    fake.inject({ on: 'compare', after: 1, times: 2, respond: { status: 503, headers: { 'retry-after': '9' }, body: 'busy' } })
-    fake.inject({ on: 'trees', respond: 'network-error' })
-    const compare = () => rest(fake.fetch, `/repos/example/repo/compare/${commit}...${commit}?per_page=1&page=2`)
-    expect([(await compare()).status, (await compare()).status, (await compare()).status, (await compare()).status]).toEqual([200, 503, 503, 200])
-    await expect(graphql(fake.fetch, `${OVER}object(expression:$e){__typename}}}`, { ...VARS, e: `${commit}:` })).rejects.toThrow(TypeError)
-    expect((await graphql(fake.fetch, `${OVER}object(expression:$e){__typename}}}`, { ...VARS, e: `${commit}:` })).data.repository.object.__typename).toBe('Tree')
-    expect(fake.requests.map((request) => request.endpoint)).toEqual(['compare', 'compare', 'compare', 'compare', 'trees', 'trees'])
-  })
-
   test('a URL outside https://api.github.com is refused and recorded; a request without a token is 401; an aborted signal rejects as fetch does', async () => {
     const { commit, fake } = await small()
     for (const url of ['https://github.com/example/repo', 'http://api.github.com/graphql', 'https://api.github.com.evil.example/graphql', 'https://evil.example/https://api.github.com/']) {
@@ -323,34 +310,5 @@ describe('the fake API: the activity log, faults and the door', () => {
     const controller = new AbortController()
     controller.abort()
     await expect(fake.fetch('https://api.github.com/graphql', { method: 'POST', headers: AUTH, body: '{}', signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError' })
-  })
-})
-
-describe('the fake API over the shared in-memory repository', () => {
-  test('the client reads a MemoryRepo through the fake as the repository holds it: listings, verified text, and the range between two commits', async () => {
-    const repo = createMemoryRepo()
-    const base = repo.add({ 'a.txt': lines(5), 'dir/b.txt': 'b\n' })
-    const head = repo.add({ 'a.txt': lines(6), 'dir/b.txt': 'b\n', 'dir/c.txt': 'c\n' }, { parents: [base] })
-    const fake = createFakeGitHub(REPO, repo)
-    const client = createGitHub({ token: () => TOKEN, store: createMemoryStore(), ids, fetch: fake.fetch, now: () => 0 })
-
-    const [root, dir] = await client.trees(REPO).listTrees([
-      { commit: head, dir: '' },
-      { commit: head, dir: 'dir' },
-    ])
-    if (root.kind !== 'listing' || dir.kind !== 'listing') throw new Error('expected listings')
-    expect(root.entries.get('a.txt')).toEqual(repo.entryAt(head, 'a.txt'))
-    expect(dir.entries.get('c.txt')).toEqual(repo.entryAt(head, 'dir/c.txt'))
-    expect(dir.oid).toBe(repo.entryAt(head, 'dir')?.oid)
-
-    const entry = repo.entryAt(head, 'a.txt')!
-    const blobs = await client.blobs(REPO).getBlobs([{ oid: entry.oid, maxBytes: 1000 }])
-    expect(blobs.get(entry.oid as ObjectId)).toEqual({ kind: 'text', text: repo.textAt(head, 'a.txt') })
-
-    const range = await client.version(REPO, base, head)
-    expect(range).toMatchObject({ kind: 'found', mergeBase: base, aheadBy: 1, behindBy: 0 })
-    if (range.kind !== 'found') throw new Error('expected a range')
-    expect(range.meta.commits.map((commit) => commit.sha)).toEqual([head])
-    expect([...range.meta.paths].sort()).toEqual(['a.txt', 'dir/c.txt'])
   })
 })

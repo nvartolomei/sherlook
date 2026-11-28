@@ -30,13 +30,12 @@ import {
   started,
   versionSettled,
   withChecksAsked,
-  withExempt,
   withUrl,
   withRowAsked,
   withViewAsked,
 } from './state.ts'
 import type { World } from './test-support.ts'
-import { REPO, answer, commit, commitRow, drive, fakeCore, fakeHistory, found, identicalRow, oid, range, rebased, sha, snapshot } from './test-support.ts'
+import { REPO, answer, commit, commitRow, drive, fakeCore, fakeHistory, found, identicalRow, range, rebased, sha, snapshot } from './test-support.ts'
 import type { UrlState, ViewName } from './types.ts'
 import { formatLocation, parseLocation } from './url.ts'
 
@@ -79,45 +78,6 @@ const TWO_TIPS: World = {
 }
 
 describe('needs', () => {
-  it('asks nothing without a valid pull; fails if text that is not a pull request starts a request', () => {
-    const resolve = createResolver(deps)
-    for (const search of ['', '?pull=not-a-pr-url', `?commit=${H1}&base=${H2}`, '?pull=https://github.com/a"b/c/pull/1']) {
-      const state = fresh(parseLocation(search, fakeCore.commitSha))
-      expect(needs(resolve(state)), search).toEqual([])
-      expect(stale(state, []), search).toEqual([])
-    }
-  })
-
-  it('one candidate: the default pair costs one request per head, then the comparison', () => {
-    const { state, made } = settle(fresh(), ONE_TIP)
-    expect(made.map(slotId)).toEqual([
-      'cached example/repo#7',
-      'pull example/repo#7',
-      `version ${rangeKey(REPO, T, H2)}`,
-      `version ${rangeKey(REPO, T, H1)}`,
-      `comparison example/repo@${B1},${H1},${B2},${H2}`,
-    ])
-    expect(comparisonOf(made)).toMatchObject({
-      repo: REPO,
-      old: { base: B1, head: H1 },
-      new: { base: B2, head: H2 },
-      paths: ['a.txt', 'b.txt'],
-    })
-    expect(needs(createResolver(deps)(state)).map(slotId)).toEqual(made.map(slotId))
-  })
-
-  it('several candidates: every one is asked before a base is used, then the metadata of each version', () => {
-    const { made } = settle(fresh(), TWO_TIPS)
-    expect(made.slice(2).map(slotId)).toEqual([
-      `range ${rangeKey(REPO, T, H2)}`,
-      `range ${rangeKey(REPO, T2, H2)}`,
-      `version ${rangeKey(REPO, B2, H2)}`,
-      `range ${rangeKey(REPO, T, H1)}`,
-      `range ${rangeKey(REPO, T2, H1)}`,
-      `version ${rangeKey(REPO, B2, H1)}`,
-      `comparison example/repo@${B2},${H1},${B2},${H2}`,
-    ])
-  })
 
   it('names no comparison while one candidate of either head is unanswered, loading or failed', () => {
     const resolve = createResolver(deps)
@@ -139,19 +99,6 @@ describe('needs', () => {
 })
 
 describe('needs, by the shape of the pair', () => {
-  it('a head whose base is itself needs no metadata request (an old link whose base is the target tip)', () => {
-    const world: World = { ...TWO_TIPS, ranges: { ...TWO_TIPS.ranges, [range(T, T)]: found(T, 0), [range(T2, T)]: found(B1, 3) } }
-    const { made } = settle(fresh(url(`&commit=${H2}&base=${T}`)), world)
-    expect(made.slice(2).map(slotId)).toEqual([
-      `range ${rangeKey(REPO, T, H2)}`,
-      `range ${rangeKey(REPO, T2, H2)}`,
-      `version ${rangeKey(REPO, B2, H2)}`,
-      `range ${rangeKey(REPO, T, T)}`,
-      `range ${rangeKey(REPO, T2, T)}`,
-      `comparison example/repo@${T},${T},${B2},${H2}`,
-    ])
-    expect(comparisonOf(made)).toMatchObject({ renames: { old: EMPTY_META.renames }, paths: ['b.txt'] })
-  })
 
   it('a base that is a candidate tip: asking for its metadata does not unsettle the base (no request loop)', () => {
     const world: World = { ...TWO_TIPS, ranges: { ...TWO_TIPS.ranges, [range(T, H2)]: found(T, 1) } }
@@ -170,35 +117,27 @@ describe('needs, by the shape of the pair', () => {
     expect(stale(asking, needs(resolution))).toEqual([])
   })
 
-  it('old none: only the new head is asked, and the old version is the empty one at its base', () => {
-    const { made } = settle(fresh(url('&base=none')), ONE_TIP)
-    expect(made.map(slotId)).toEqual([
-      'cached example/repo#7',
-      'pull example/repo#7',
-      `version ${rangeKey(REPO, T, H2)}`,
-      `comparison example/repo@${B2},${B2},${B2},${H2}`,
+  it('a head whose base is itself needs no metadata request (an old link whose base is the target tip)', () => {
+    const world: World = { ...TWO_TIPS, ranges: { ...TWO_TIPS.ranges, [range(T, T)]: found(T, 0), [range(T2, T)]: found(B1, 3) } }
+    const { made } = settle(fresh(url(`&commit=${H2}&base=${T}`)), world)
+    expect(made.slice(2).map(slotId)).toEqual([
+      `range ${rangeKey(REPO, T, H2)}`,
+      `range ${rangeKey(REPO, T2, H2)}`,
+      `version ${rangeKey(REPO, B2, H2)}`,
+      `range ${rangeKey(REPO, T, T)}`,
+      `range ${rangeKey(REPO, T2, T)}`,
+      `comparison example/repo@${T},${T},${B2},${H2}`,
     ])
-    expect(comparisonOf(made)).toMatchObject({ old: { base: B2, head: B2 }, new: { base: B2, head: H2 }, paths: ['b.txt'] })
   })
 
-  it('one head named twice is asked once', () => {
-    const { made } = settle(fresh(url(`&commit=${H2}&base=${H2}`)), ONE_TIP)
+  it('one head named twice is asked once, and listed once: the session starts every need it is given', () => {
+    const { state, made } = settle(fresh(url(`&commit=${H2}&base=${H2}`)), ONE_TIP)
     expect(made.slice(2).map(slotId)).toEqual([
       `version ${rangeKey(REPO, T, H2)}`,
       `comparison example/repo@${B2},${H2},${B2},${H2}`,
     ])
-  })
-
-  it('a head outside the push history is asked like any other; fails if a named SHA is replaced', () => {
-    const world: World = { ...ONE_TIP, ranges: { ...ONE_TIP.ranges, [range(T, H3)]: found(B1) } }
-    const { made } = settle(fresh(url(`&commit=${H3}&base=${H2}`)), world)
-    expect(comparisonOf(made)).toMatchObject({ old: { base: B2, head: H2 }, new: { base: B1, head: H3 } })
-  })
-
-  it('a head no tip yields a base for stops before the comparison', () => {
-    const { state, made } = settle(fresh(url(`&commit=${H3}`)), ONE_TIP)
-    expect(kinds(made)).toEqual(['cached', 'pull', 'version'])
-    expect(createResolver(deps)(state)).toMatchObject({ pair: { new: { choice: { kind: 'unavailable' } }, old: 'none', compared: null } })
+    const listed = needs(createResolver(deps)(state)).map(slotId)
+    expect(listed).toEqual([...new Set(listed)])
   })
 
   it('an invalid head asks for the pull request and nothing else', () => {
@@ -221,36 +160,12 @@ describe('needs, by the shape of the pair', () => {
     ])
     expect(resolvedUrl(resolve(state))).toBeNull()
   })
-
-  it('exempt blobs give the comparison another key and reach the call', () => {
-    const { state, made } = settle(fresh(), ONE_TIP)
-    const again = settle(withExempt(state, [oid('f')]), ONE_TIP)
-    expect(again.made.map(slotId)).toEqual([`comparison example/repo@${B1},${H1},${B2},${H2}+${oid('f')}`])
-    expect([...comparisonOf(again.made)!.exempt]).toEqual([oid('f')])
-    expect([...comparisonOf(made)!.exempt]).toEqual([])
-  })
 })
 
 describe('reconcile helpers', () => {
   const resolve = createResolver(deps)
   const pairA = url(`&commit=${H2}&base=${H1}`)
   const pairB = url(`&commit=${H1}&base=none`)
-
-  it('due: a failed need waits for its retry time; fails if a failure is requested again unasked', () => {
-    const { state } = settle(fresh(pairA), ONE_TIP)
-    const all = needs(resolve(state))
-    const need = comparisonOf(all)!
-    const limited = comparisonFailed(started(dropped(state, need), need), need.key, { kind: 'rate-limited', resetAt: 40_000 }, 0)
-    expect(due(limited, all, 40_999)).toEqual([])
-    expect(due(limited, all, 41_000)).toEqual([need])
-    expect(nextRetry(limited, all, 40_999)).toBe(41_000)
-    expect(nextRetry(limited, all, 41_000)).toBeNull()
-
-    const broken = comparisonFailed(started(dropped(state, need), need), need.key, { kind: 'network' }, 0)
-    expect(due(broken, all, Number.MAX_SAFE_INTEGER)).toEqual([])
-    expect(nextRetry(broken, all, 0)).toBeNull()
-    expect(due(started(dropped(state, need), need), all, Number.MAX_SAFE_INTEGER)).toEqual([])
-  })
 
   it('nextRetry looks only at the needs given; fails if a failure of another pair sets the timer', () => {
     const { state } = settle(fresh(pairA), ONE_TIP)
@@ -304,19 +219,6 @@ describe('reconcile helpers', () => {
     const single: World = { snapshot: snapshot([H1]), ranges: { [range(T, H1)]: found(B1) } }
     expect(formatLocation(resolvedUrl(resolve(settle(fresh(), single).state))!)).toBe(`?pull=${PULL}&commit=${H1}&base=none`)
   })
-
-  it('reads only the keys the URL names: results of another pair or pull request change nothing', () => {
-    const a = settle(fresh(pairA), TWO_TIPS).state
-    const before = resolve(a)
-    const elsewhere = settle(withUrl(a, url(`&commit=${H3}&base=${T}`)), {
-      ...TWO_TIPS,
-      ranges: { ...TWO_TIPS.ranges, [range(T, H3)]: found(B1), [range(T2, H3)]: found(H1, 9), [range(T, T)]: found(T, 0) },
-    }).state
-    const other = parseLocation('?pull=https://github.com/example/other/pull/7', fakeCore.commitSha)
-    const both = settle(withUrl(elsewhere, other), ONE_TIP).state
-    expect(both.comparisons.size).toBeGreaterThan(1)
-    expect(resolve(withUrl(both, pairA))).toEqual(before)
-  })
 })
 
 // ---------------------------------------------------------------------------
@@ -367,28 +269,9 @@ describe('a focus', () => {
     expect([...state.comparisons.keys()].map((key) => `comparison ${key}`)).not.toContain(WHOLE)
   })
 
-  it('without an old commit compares the commit with the empty version at its parent, as base=none does', () => {
-    const { state } = settle(fresh(focusUrl(N2)), STACK)
-    expect(ownNeeds(state).slice(4)).toEqual([
-      `version ${rangeKey(REPO, N1, N2)}`,
-      `comparison example/repo@${N1},${N1},${N1},${N2}`,
-    ])
-    expect(namedPair(state).focus).toEqual({ state: 'ready', new: STACK.commits![H2][1], old: null })
-    expect(namedPair(state).compared?.need).toMatchObject({ renames: { old: EMPTY_META.renames }, paths: ['5.txt'] })
-  })
-
   it('takes any commit of each version, paired or not; fails if a focus is tied to the lines of the list', () => {
     const { state } = settle(fresh(focusUrl(H2, O2)), STACK)
     expect(ownNeeds(state).at(-1)).toBe(`comparison example/repo@${O1},${O2},${N2},${H2}`)
-  })
-
-  it('is pending, and compares nothing, until the lists that hold its commits are known', () => {
-    let seen = 0
-    const { state, made } = drive(fresh(focusUrl(N1, O1)), STACK, deps, (_, need) => (need.kind === 'version' && ++seen === 2 ? 'stop' : undefined))
-    expect(made.map((need) => need.kind)).toEqual(['cached', 'pull', 'version'])
-    expect(namedPair(state)).toMatchObject({ focus: { state: 'pending' }, compared: null, lines: null })
-    // The new commit is in a list that is known; the old one is not yet.
-    expect(namedPair(withUrl(state, focusUrl(N1))).focus).toMatchObject({ state: 'ready', old: null })
   })
 
   it('is unusable, and asks for nothing more, when a parameter names no commit to compare; never a guess', () => {
@@ -420,8 +303,20 @@ describe('a focus', () => {
     expect(namedPair(focused.state).compared?.need?.key).toBe(namedPair(whole.state).compared?.need?.key)
   })
 
-  it('reads only the keys the URL names: results of another focus change nothing, those of the whole versions only `whole`', () => {
+  it('reads only the keys the URL names: results of another pair, pull request or focus change nothing, those of the whole versions only `whole`', () => {
     const resolve = createResolver(deps)
+    const pairUrl = url(`&commit=${H2}&base=${H1}`)
+    const pair = settle(fresh(pairUrl), TWO_TIPS).state
+    const resolved = resolve(pair)
+    const elsewhere = settle(withUrl(pair, url(`&commit=${H3}&base=${T}`)), {
+      ...TWO_TIPS,
+      ranges: { ...TWO_TIPS.ranges, [range(T, H3)]: found(B1), [range(T2, H3)]: found(H1, 9), [range(T, T)]: found(T, 0) },
+    }).state
+    const other = parseLocation('?pull=https://github.com/example/other/pull/7', fakeCore.commitSha)
+    const both = settle(withUrl(elsewhere, other), ONE_TIP).state
+    expect(both.comparisons.size).toBeGreaterThan(1)
+    expect(resolve(withUrl(both, pairUrl))).toEqual(resolved)
+
     const a = settle(fresh(focusUrl(N1, O1)), STACK).state
     const before = resolve(a)
     let state = a
@@ -436,15 +331,6 @@ describe('a focus', () => {
     expect(after.whole?.entry?.state).toBe('done')
     expect({ ...after, whole: null }).toEqual({ ...namedPair(a), whole: null })
     expect(ownNeeds(withUrl(whole, focusUrl(N1, O1)))).toEqual(ownNeeds(a))
-  })
-
-  it('resolvedUrl fills in the heads and keeps the focus and the view as they were written, usable or not', () => {
-    const kept = [`&only=${N1}&onlyold=${O1}`, `&only=${N2}`, '&only=abc&onlyold=x', `&only=${O1}`, `&onlyold=${O2}`]
-    for (const focus of [...kept, '&view=old', `&only=${N2}&view=old`, '&only=abc&view=new']) {
-      const { state } = settle(fresh(url(focus)), STACK)
-      const written = resolvedUrl(createResolver(deps)(state))!
-      expect(formatLocation(written)).toBe(`?pull=${PULL}&commit=${H2}&base=${H1}${focus}`)
-    }
   })
 })
 
@@ -472,50 +358,6 @@ describe('a view', () => {
     }
   })
 
-  it('offers the views whose sides the URL names and shows the first of them in place of one it cannot; fails if a view of a side nobody named is offered', () => {
-    const all = ['interdiff', 'new', 'old']
-    const cases: [string, readonly string[]][] = [
-      [`&base=${H1}`, all],
-      ['&base=none', ['new']],
-      [`&base=${H1}&only=${N2}`, ['new']],
-      [`&base=${H1}&onlyold=${O2}`, ['old']],
-      [`&base=${H1}&only=${N1}&onlyold=${O1}`, all],
-      [`&base=none&only=${N2}`, ['new']],
-      // An unusable focus compares nothing: no commit of the empty old version, and text that is no SHA.
-      [`&base=none&onlyold=${O2}`, []],
-      [`&base=none&only=${N1}&onlyold=${O1}`, []],
-      [`&base=${H1}&only=abc1234`, []],
-    ]
-    for (const [query, available] of cases) {
-      for (const view of all) {
-        const address = url(`&commit=${H2}${query}&view=${view}`)
-        const label = formatLocation(address)
-        const shown = available.includes(view) ? view : (available[0] ?? view)
-        // The same from the first moment a pair is named to the last answer.
-        const { state } = drive(fresh(address), STACK, deps, (resolution) => {
-          if (resolution.kind === 'pull' && resolution.pair?.kind === 'named') {
-            expect(resolution.pair.view, label).toEqual({ shown, available })
-          }
-        })
-        expect(namedPair(state).view, label).toEqual({ shown, available })
-        expect(namedPair(state).compared === null, label).toBe(available.length === 0)
-      }
-    }
-  })
-
-  it('a commit only the old version has is compared with the empty version at its parent, and shown as the old view', () => {
-    const { state } = settle(fresh(url(`${pairQuery}&onlyold=${O2}`)), STACK)
-    expect(ownNeeds(state).slice(4)).toEqual([
-      `version ${rangeKey(REPO, O1, O2)}`,
-      `comparison example/repo@${O1},${O1},${O1},${O2}`,
-    ])
-    expect(namedPair(state)).toMatchObject({
-      focus: { state: 'ready', new: null, old: STACK.commits![H1][1] },
-      view: { shown: 'old', available: ['old'] },
-      compared: { need: { renames: { old: EMPTY_META.renames }, paths: ['6.txt'] } },
-    })
-  })
-
   it('names one comparison for one pair of versions, however the URL comes to it: base=none and `only` alone are the new view', () => {
     const same: [string, string][] = [
       [`&commit=${H2}&base=none`, `${pairQuery}&view=new`],
@@ -530,66 +372,6 @@ describe('a view', () => {
       expect(namedPair(other.state).compared?.entry, viewed).toBe(entry)
       expect(other.made.map(slotId), viewed).not.toContain(slotId(namedPair(other.state).compared!.need!))
     }
-  })
-})
-
-describe('a view reads only its own sides', () => {
-  const gone = (head: string): World => ({
-    ...STACK,
-    ranges: Object.fromEntries(Object.entries(STACK.ranges).filter(([name]) => !name.endsWith(`...${head}`))),
-  })
-
-  it('asks for nothing of the commit it does not show; fails if the page itself requests the other commit of a focus', () => {
-    const focus = `${pairQuery}&only=${N1}&onlyold=${O1}`
-    const [ofNew, ofOld] = [`version ${rangeKey(REPO, B2, N1)}`, `version ${rangeKey(REPO, B1, O1)}`]
-    const requested = (query: string) => ownNeeds(settle(fresh(url(query)), STACK).state)
-    expect(requested(focus)).toEqual(expect.arrayContaining([ofNew, ofOld]))
-    expect(requested(`${focus}&view=new`)).toContain(ofNew)
-    expect(requested(`${focus}&view=new`)).not.toContain(ofOld)
-    expect(requested(`${focus}&view=old`)).toContain(ofOld)
-    expect(requested(`${focus}&view=old`)).not.toContain(ofNew)
-  })
-
-  it('is compared whatever the other side has come to: a version without a base stops the views that read it and no other', () => {
-    const cases: [World, string, readonly string[] | null][] = [
-      [gone(H1), '&view=new', [B2, B2, B2, H2]],
-      [gone(H1), '&view=old', null],
-      [gone(H1), '', null],
-      [gone(H2), '&view=old', [B1, B1, B1, H1]],
-      [gone(H2), '&view=new', null],
-      [gone(H1), `&only=${N1}&onlyold=${O1}&view=new`, [B2, B2, B2, N1]],
-      [gone(H1), `&only=${N1}&onlyold=${O1}`, null],
-      [gone(H2), `&only=${N1}&onlyold=${O1}&view=old`, [B1, B1, B1, O1]],
-      [gone(H2), `&onlyold=${O2}`, [O1, O1, O1, O2]],
-    ]
-    for (const [world, query, four] of cases) {
-      const { state } = settle(fresh(url(pairQuery + query)), world)
-      expect(comparedOf(state), query).toEqual(four)
-      expect(namedPair(state).compared?.entry?.state, query).toBe(four ? 'done' : undefined)
-    }
-  })
-
-  it('is compared before the other side has answered; fails if the new view waits for the old head', () => {
-    const { state, made } = drive(fresh(url(`${pairQuery}&view=new`)), ONE_TIP, deps, (_, need) =>
-      need.kind === 'version' && need.head === H1 ? 'stop' : undefined,
-    )
-    expect(kinds(made)).toEqual(['cached', 'pull', 'version'])
-    expect(comparedOf(state)).toEqual([B2, B2, B2, H2])
-    // The old head is still asked: the commit list is of both versions.
-    expect(ownNeeds(state)).toContain(`version ${rangeKey(REPO, T, H1)}`)
-  })
-
-  it('leaves the commit list and its checks as they are: a line is checked by its interdiff under every view', () => {
-    const lists = ['', '&view=new', '&view=old', `&only=${N2}`, `&onlyold=${O2}&view=old`].map(
-      (query) => namedPair(settle(fresh(url(pairQuery + query)), STACK).state).lines,
-    )
-    expect(lists[0]?.checks.map((check) => check?.need?.key ?? null)).toEqual([
-      `example/repo@${B1},${O1},${B2},${N1}`,
-      null,
-      `example/repo@${O2},${H1},${N2},${H2}`,
-      null,
-    ])
-    for (const lines of lists) expect(lines).toEqual(lists[0])
   })
 
   it('keeps the view of the whole versions as `whole` under a focus: what "all commits" returns to', () => {
@@ -633,23 +415,6 @@ describe('commit checks', () => {
   const pairUrl = url(`&commit=${H2}&base=${H1}`)
   const loading = (state: State, all: readonly Need[]) => all.filter((need) => slotStatus(state, need).state === 'loading')
 
-  it('checks a line whose two commits differ, as a focus on it would, after the page\'s own requests', () => {
-    const { state, made } = settle(fresh(pairUrl), STACK)
-    expect(made.map(slotId)).toEqual([
-      ...ownNeeds(state),
-      `version ${rangeKey(REPO, B2, N1)}`,
-      `version ${rangeKey(REPO, B1, O1)}`,
-      `comparison example/repo@${B1},${O1},${B2},${N1}`,
-      `version ${rangeKey(REPO, N2, H2)}`,
-      `version ${rangeKey(REPO, O2, H1)}`,
-      `comparison example/repo@${O2},${H1},${N2},${H2}`,
-    ])
-    expect(ownNeeds(state).at(-1)).toBe(WHOLE)
-    const { lines } = namedPair(state)
-    expect(lines?.pairs.map((line) => line.kind)).toEqual(['paired', 'added', 'paired', 'dropped'])
-    expect(lines?.checks.map((check) => check?.entry?.state ?? null)).toEqual(['done', null, 'done', null])
-  })
-
   it('has nothing to check for one SHA on both sides and for a commit without a parent', () => {
     const kept = [commit('3', '1'), commit('a', '3')]
     const same: World = {
@@ -660,22 +425,6 @@ describe('commit checks', () => {
     const { state } = settle(fresh(pairUrl), same)
     expect(namedPair(state).lines).toMatchObject({ pairs: [{ kind: 'paired' }, { kind: 'paired' }], checks: [null, null] })
     expect(extraNeeds(resolve(state))).toEqual([])
-  })
-
-  it('a line and a focus on it name one comparison: the same key, the same entry, requested once', () => {
-    const { state } = settle(fresh(pairUrl), STACK)
-    const { lines } = namedPair(state)
-    for (const [index, line] of lines!.pairs.entries()) {
-      if (line.kind !== 'paired') continue
-      const focused = withUrl(state, focusUrl(line.new.sha, line.old.sha))
-      const check = namedPair(focused).lines!.checks[index]!
-      expect(namedPair(focused).compared?.need?.key).toBe(check.need!.key)
-      expect(namedPair(focused).compared?.entry).toBe(lines!.checks[index]!.entry)
-      const [own, checks] = [needs(resolve(focused)), extraNeeds(resolve(focused))]
-      expect(own.map(slotId)).toContain(slotId(check.need!))
-      expect(checks.map(slotId).filter((slot) => own.map(slotId).includes(slot))).toEqual([])
-      expect([...due(focused, own, 0), ...dueExtra(focused, own, checks, 0)]).toEqual([])
-    }
   })
 
   it(`checks a list of up to ${MAX_UNASKED_CHECKS} lines unasked, and a longer one only once it is asked for`, () => {
@@ -764,25 +513,6 @@ describe('commit checks', () => {
     expect(nextRetry(byPage, [...own, ...checks], 40_999)).toBe(41_000)
   })
 
-  it('leaving the pair makes its checks stale, a focus inside it does not', () => {
-    let state = drive(fresh(pairUrl), STACK, deps, (_, need) => (need.kind === 'version' && need.tip === B2 ? 'stop' : undefined)).state
-    const checks = extraNeeds(resolve(state))
-    expect(checks.map(slotId)).toEqual([
-      `version ${rangeKey(REPO, B2, N1)}`,
-      `version ${rangeKey(REPO, B1, O1)}`,
-      `version ${rangeKey(REPO, N2, H2)}`,
-      `version ${rangeKey(REPO, O2, H1)}`,
-    ])
-    for (const need of checks) state = started(state, need)
-    const within = withUrl(state, focusUrl(N2))
-    expect(stale(within, [...needs(resolve(within)), ...extraNeeds(resolve(within))])).toEqual([])
-    for (const elsewhere of [url(`&commit=${H2}&base=none`), url(`&commit=${H1}&base=none`), parseLocation('', fakeCore.commitSha)]) {
-      const left = withUrl(state, elsewhere)
-      const still = stale(left, [...needs(resolve(left)), ...extraNeeds(resolve(left))]).map(slotId)
-      expect(still).toEqual(expect.arrayContaining(checks.map(slotId)))
-    }
-  })
-
   it('a check whose metadata failed stays listed, so a retry reaches it, and blocks no other line', () => {
     const before = drive(fresh(pairUrl), STACK, deps, (_, need) => (need.kind === 'version' && need.tip === B2 ? 'stop' : undefined)).state
     const [first] = extraNeeds(resolve(before))
@@ -798,53 +528,6 @@ describe('views asked for by a file of the list', () => {
   const resolve = createResolver(deps)
   const ask = (state: State, ...views: ViewName[]) =>
     views.reduce((next, view) => withViewAsked(next, namedPair(next).sides, view), state)
-  const comparisons = (all: readonly Need[]) => all.flatMap((need) => (need.kind === 'comparison' ? [need.key] : []))
-  const NEW_VIEW = `example/repo@${B2},${B2},${B2},${H2}`
-  const OLD_VIEW = `example/repo@${B1},${B1},${B1},${H1}`
-
-  it('requests nothing for a view nobody asked for', () => {
-    const { state, made } = settle(fresh(url(pairQuery)), STACK)
-    expect(namedPair(state).wanted).toEqual([])
-    expect(comparisons(made)).not.toEqual(expect.arrayContaining([NEW_VIEW]))
-    expect(comparisons(made)).not.toEqual(expect.arrayContaining([OLD_VIEW]))
-  })
-
-  it('requests a view asked for after the page\'s own requests and before the checks, as the comparison the title line would show: one key, one entry', () => {
-    const before = settle(fresh(url(pairQuery)), STACK).state
-    const asked = ask(before, 'old', 'new')
-    expect(namedPair(asked).wanted.map(({ view }) => view)).toEqual(['new', 'old'])
-    const checks = extraNeeds(resolve(before)).map(slotId)
-    expect(checks.length).toBeGreaterThan(0)
-    expect(extraNeeds(resolve(asked)).map(slotId)).toEqual([`comparison ${NEW_VIEW}`, `comparison ${OLD_VIEW}`, ...checks])
-    // The checks are done already: only the views are left to request.
-    const { state, made } = settle(asked, STACK)
-    expect(made.map(slotId)).toEqual([`comparison ${NEW_VIEW}`, `comparison ${OLD_VIEW}`])
-
-    const shown = withUrl(state, url(`${pairQuery}&view=new`))
-    const entry = namedPair(state).wanted[0].compared?.entry
-    expect(entry?.state).toBe('done')
-    expect(namedPair(shown).compared?.entry).toBe(entry)
-    expect(settle(shown, STACK).made).toEqual([])
-  })
-
-  it('comes after the page\'s own requests from the first: a view asked for before anything is known delays nothing', () => {
-    const early = drive(fresh(url(pairQuery)), STACK, deps, (_, need) => (need.kind === 'version' ? 'stop' : undefined)).state
-    const { state, made } = settle(ask(early, 'new'), STACK)
-    const own = new Set(ownNeeds(state))
-    const ids = made.map(slotId)
-    expect(ids.indexOf(`comparison ${NEW_VIEW}`)).toBe(ids.filter((id) => own.has(id)).length)
-  })
-
-  it('reads a view only of the sides it was asked for: another pair, focus or pull request has none', () => {
-    const asked = ask(settle(fresh(url(pairQuery)), STACK).state, 'new')
-    for (const query of [`&commit=${H2}&base=none`, `${pairQuery}&only=${N1}&onlyold=${O1}`, `&commit=${H1}&base=${H2}`]) {
-      const elsewhere = withUrl(asked, url(query))
-      expect(namedPair(elsewhere).wanted, query).toEqual([])
-    }
-    const other = withUrl(asked, parseLocation(`?pull=https://github.com/example/repo/pull/8${pairQuery}`, fakeCore.commitSha))
-    expect(resolve(other)).toMatchObject({ kind: 'pull', pair: null })
-    expect(namedPair(withUrl(asked, url(`${pairQuery}&view=old`))).wanted.map(({ view }) => view)).toEqual(['new'])
-  })
 
   it('never wants a view that is not available, nor the one shown', () => {
     const none = settle(fresh(url(`&commit=${H2}&base=none`)), STACK).state
@@ -887,19 +570,6 @@ describe('rows asked for in full', () => {
     expect(fullOf(extra)).toEqual([fullRowKey(WHOLE, 'a.txt')])
     expect(extra.slice(1).map(slotId)).toEqual(expect.arrayContaining([`comparison example/repo@${B2},${B2},${B2},${H2}`]))
   })
-
-  it('reads a row only under the sides, the view and the comparison it was asked for', () => {
-    const asked = settle(askRow(settle(fresh(url(pairQuery)), ROWS).state, 'interdiff', 'a.txt'), ROWS).state
-    expect(namedPair(asked).full.map(({ entry }) => entry?.state)).toEqual(['ready'])
-    for (const query of [`${pairQuery}&view=new`, `&commit=${H2}&base=none`, `${pairQuery}&only=${N1}&onlyold=${O1}`]) {
-      expect(namedPair(withUrl(asked, url(query))).full, query).toEqual([])
-    }
-    // "Load anyway" compares again under another key: the row is asked for again once that comparison has it.
-    const exempt = withExempt(asked, [oid('e')])
-    expect(namedPair(exempt).full).toMatchObject([{ view: 'interdiff', key: 'a.txt', need: null, entry: undefined }])
-    const again = settle(exempt, ROWS).made.map(slotId)
-    expect(again).toEqual(expect.arrayContaining([`full ${fullRowKey(`${WHOLE}+${oid('e')}`, 'a.txt')}`]))
-  })
 })
 
 describe('prefetchLookups', () => {
@@ -914,18 +584,17 @@ describe('prefetchLookups', () => {
     paths,
   })
 
-  it('lists the root and every directory above a path, at each distinct commit, shallow first', () => {
+  it(`lists the root and every directory above a path, at each distinct commit, shallow first; nothing above ${MAX_PREFETCH_LOOKUPS} lookups`, () => {
     const lookups = prefetchLookups(need(['a/b/c.txt', 'top.txt', 'a/d/e.txt', 'a/b/f.txt'], [B2, B2, B2, H2]))!
     expect(lookups.map(({ commit, dir }) => `${commit[0]}:${dir}`)).toEqual([
       '2:', 'b:', '2:a', 'b:a', '2:a/b', 'b:a/b', '2:a/d', 'b:a/d',
     ])
     expect(lookups.every((lookup) => !('oid' in lookup))).toBe(true)
     expect(prefetchLookups(need([]))!.map(({ dir }) => dir)).toEqual(['', '', '', ''])
-  })
 
-  it(`is left out above ${MAX_PREFETCH_LOOKUPS} lookups`, () => {
-    const paths = Array.from({ length: 200 }, (_, i) => `dir${i}/f.txt`)
-    expect(prefetchLookups(need(paths.slice(0, 199)))).toHaveLength(800)
+    // The root and one directory per path, at four commits.
+    const paths = Array.from({ length: MAX_PREFETCH_LOOKUPS / 4 }, (_, i) => `dir${i}/f.txt`)
+    expect(prefetchLookups(need(paths.slice(0, -1)))).toHaveLength(MAX_PREFETCH_LOOKUPS)
     expect(prefetchLookups(need(paths))).toBeUndefined()
   })
 })

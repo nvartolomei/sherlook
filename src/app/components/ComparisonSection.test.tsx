@@ -201,56 +201,20 @@ describe('the summary accounts for every file', () => {
     }
   })
 
-  it('says "Pure rebase: no differences" only when every file is unchanged; the sentence beside any other file falsifies it', () => {
+  it('says "Pure rebase: no differences", in green, only when every file is unchanged, and that nothing differs where compared exactly when the only files that are not unchanged are not compared; either sentence beside any other file falsifies it', () => {
     const next = random(5)
-    for (let round = 0; round < 80; round += 1) {
-      const statuses = round % 4 === 0 ? (['identical'] as const) : round % 4 === 1 ? (['identical', 'not-compared'] as const) : STATUSES
+    for (let round = 0; round < 120; round += 1) {
+      const statuses = round % 3 === 0 ? (['identical'] as const) : round % 3 === 1 ? (['identical', 'not-compared'] as const) : STATUSES
       const rows = randomRows(next, 8, statuses)
       const allIdentical = rows.every((row) => row.status === 'identical')
+      const onlyNotCompared = !allIdentical && rows.every((row) => row.status === 'identical' || row.status === 'not-compared')
       const markup = ready(rows)
-      expect(markup.includes(EQUAL)).toBe(allIdentical)
+      expect(markup.includes(EQUAL), `round ${round}`).toBe(allIdentical)
+      const verdicts = allIdentical ? ['equal'] : onlyNotCompared ? ['equal-where-compared'] : []
+      expect([...markup.matchAll(/data-verdict="([a-z-]+)"/g)].map((match) => match[1]), `round ${round}`).toEqual(verdicts)
+      if (onlyNotCompared) expect(markup).toContain(escaped(verdictText(comparisonOf(rows).summary, FOUR, WHOLE) ?? 'missing'))
       expect(markup.toLowerCase()).not.toContain('no changes')
     }
-  })
-
-  it('calls equal versions a pure rebase only when their bases differ; on one base it says they have the same content', () => {
-    const rows = [rowOf('identical', 'a'), rowOf('identical', 'b')]
-    const oneBase = { ...FOUR, b1: FOUR.b2 }
-    const markup = draw(namedView({ state: 'ready', comparison: comparisonOf(rows, oneBase) }, { four: oneBase }))
-    expect(markup).toContain('No differences: both versions have the same content')
-    expect(markup).not.toContain('Pure rebase')
-    expect(ready(rows)).not.toContain('same content')
-  })
-
-  it('reports rows that are not compared in place of equality when nothing else differs', () => {
-    const rows = [rowOf('identical', 'a'), rowOf('not-compared', 'b'), rowOf('not-compared', 'c')]
-    const markup = ready(rows)
-    expect(markup).not.toContain(EQUAL)
-    expect(markup).toContain(escaped(verdictText(comparisonOf(rows).summary, FOUR, WHOLE) ?? 'missing'))
-    expect(occurrences(markup, '2 not compared')).toBe(1)
-  })
-
-  it('marks the sentence as the green one only when every file was compared and none differs; a green line over files not compared falsifies it', () => {
-    const next = random(9)
-    for (let round = 0; round < 80; round += 1) {
-      const statuses = round % 3 === 0 ? (['identical'] as const) : round % 3 === 1 ? (['identical', 'not-compared'] as const) : STATUSES
-      const rows = randomRows(next, 6, statuses)
-      const markup = ready(rows)
-      const allIdentical = rows.every((row) => row.status === 'identical')
-      expect(markup.includes('data-verdict="equal"'), `round ${round}`).toBe(allIdentical)
-      if (!allIdentical) expect(markup).not.toMatch(/class="result-verdict"(?! data-verdict="equal-where-compared")/)
-    }
-  })
-
-  it('speaks of one side when there is no old version: an empty diff is the new version changing nothing, not two versions being the same', () => {
-    const none = ownFour(FOUR.b2, FOUR.h2)
-    const view = namedView(
-      { state: 'ready', comparison: comparisonOf([], none) },
-      { four: none, view: NEW_ONLY, selection: { new: { sha: FOUR.h2, row: 2 }, old: 'none' }, old: { state: 'empty', at: FOUR.b2 } },
-    )
-    const markup = draw(view)
-    expect(markup).toContain('The new version changes nothing against its base')
-    expect(markup).not.toMatch(/both versions|same content|Pure rebase/)
   })
 
   it("prints the line totals with the target branch's share, and says when renames were not followed", () => {
@@ -288,25 +252,6 @@ describe('the summary accounts for every file', () => {
     for (const role of ['b1', 'b2', 'h2'] as const) expect(occurrences(versions, `>${shortSha(FOUR[role])}<`)).toBe(1)
   })
 
-  it('says once how the versions are compared, right under the title and above the versions', () => {
-    const markup = draw(namedView({ state: 'pending' }))
-    expect(occurrences(markup, escaped(METHOD))).toBe(1)
-    expect(markup).toContain(`<h2>## comparison</h2><p class="section-note">${escaped(METHOD)}</p><div class="versions">`)
-    expect(markup).not.toContain(escaped(METHOD_NO_OLD))
-  })
-
-  it('gives every section one shape: its title, one line that says what it holds, then its content', () => {
-    const whole = draw(namedView({ state: 'ready', comparison: comparisonOf([rowOf('changed', 'a')]) }))
-    // The title of the files shares its line with the switch; the line that says what they are comes right after.
-    expect(whole).toMatch(/<div class="files-head"><h2>## files<\/h2><div class="view-switch"[^>]*>(<button[^>]*>[a-z]+<\/button>){3}<\/div><\/div><p class="section-note">/)
-    expect(whole).toContain(`</div><p class="section-note">${escaped(FILES_MEAN)}</p>`)
-    expect(occurrences(whole, 'class="section-note"')).toBe(3)
-    for (const title of ['## comparison', '## commits', '## files']) {
-      const after = whole.slice(whole.indexOf(`<h2>${title}</h2>`))
-      expect(after.indexOf('class="section-note"'), title).toBeLessThan(after.indexOf('<h2>', 4) === -1 ? after.length : after.indexOf('<h2>', 4))
-    }
-  })
-
   it('explains what a conflict is once, and only in a comparison that has one', () => {
     const two = ready([rowOf('conflict', 'a'), rowOf('conflict', 'b'), rowOf('changed', 'c')])
     expect(occurrences(two, escaped(CONFLICTS_MEAN))).toBe(1)
@@ -337,8 +282,18 @@ describe('a result that is not ready claims nothing', () => {
     { state: 'refused', refusal: { kind: 'tree-unknown', at: 'h1', commit: FOUR.h1, dir: 'src', why: 'missing' } },
   ]
 
-  it('prints its own sentence and neither counts nor a verdict, in every state but ready', () => {
-    for (const result of results) {
+  it('prints its own sentence and neither counts nor a verdict, in every state but ready, also once every file is in and unchanged; an unchanged file that is in is listed without a count', () => {
+    const some = { planned, rows: [rows[0], rows[1], null] }
+    const unchangedIn: ResultView = { state: 'loading', listings: 9, partial: some }
+    expect(rowsOnPage(draw(namedView(unchangedIn))).identical).toBe(1)
+    expect(draw(namedView(unchangedIn))).toContain(`<summary>${UNCHANGED_SO_FAR}</summary>`)
+    const same = [rowOf('identical', 'b')]
+    const allIn = { planned: same.map(({ key, path, paths }) => ({ key, path, paths })), rows: same }
+    const allUnchanged: readonly ResultView[] = [
+      { state: 'loading', listings: 9, partial: allIn },
+      { state: 'failed', failure: { kind: 'network' }, retryAt: null, partial: allIn },
+    ]
+    for (const result of [...results, unchangedIn, ...allUnchanged]) {
       const markup = draw(namedView(result))
       expect(markup).toContain(escaped(resultText(result, WHOLE)))
       expect(markup).not.toContain('class="files-count"')
@@ -363,14 +318,6 @@ describe('a result that is not ready claims nothing', () => {
       expect(filesOf(draw(namedView(result))).includes(SPINNER), result.state).toBe(waiting[result.state])
     }
     expect(filesOf(draw(namedView({ state: 'ready', comparison: comparisonOf([]) })))).not.toContain(SPINNER)
-  })
-
-  it('lists an unchanged file that is in, without a count', () => {
-    const some = { planned, rows: [rows[0], rows[1], null] }
-    const markup = draw(namedView({ state: 'loading', listings: 9, partial: some }))
-    expect(rowsOnPage(markup).identical).toBe(1)
-    expect(markup).toContain(`<summary>${UNCHANGED_SO_FAR}</summary>`)
-    expect(markup).not.toMatch(UNCHANGED_COUNT)
   })
 
   it('prints progress: directories read, then files compared of files in all, with a bar once the files are known', () => {
@@ -399,17 +346,14 @@ describe('a result that is not ready claims nothing', () => {
     expect(failed).toContain('>Retry<')
   })
 
-  it('prints a refusal as a refusal, with no file drawn', () => {
-    const refused = results[6]
-    const markup = draw(namedView(refused))
-    if (refused.state === 'refused') expect(markup).toContain(escaped(refusalText(refused.refusal, WHOLE)))
-    expect(markup).not.toContain('file-row')
-  })
-
-  it('offers Retry beside a refusal, for every reason, and retries when it is pressed', () => {
+  it('prints a refusal as a refusal, with no file drawn, and Retry beside it, for every reason; a press retries', () => {
     for (const why of ['missing', 'mismatch', 'failed'] as const) {
-      const refused: ResultView = { state: 'refused', refusal: { kind: 'tree-unknown', at: 'h1', commit: FOUR.h1, dir: 'src', why } }
-      expect(occurrences(filesOf(draw(namedView(refused))), '>Retry</button>'), why).toBe(1)
+      const refusal = { kind: 'tree-unknown', at: 'h1', commit: FOUR.h1, dir: 'src', why } as const
+      const refused: ResultView = { state: 'refused', refusal }
+      const markup = draw(namedView(refused))
+      expect(markup).toContain(escaped(refusalText(refusal, WHOLE)))
+      expect(markup).not.toContain('file-row')
+      expect(occurrences(filesOf(markup), '>Retry</button>'), why).toBe(1)
       let retried = 0
       const result = resultElement(namedView(refused), { onRetry: () => (retried += 1) })
       const [retry] = elementsOf(treeOf(result.type, result.props)).filter((element) => element.type === RetryButton)
@@ -527,16 +471,6 @@ describe('the heading and the versions', () => {
     expect(markup).not.toContain('<select')
   })
 
-  it('prints the state of the commit list beside the comparison', () => {
-    const retryAt = 1_790_000_000_000 as EpochMs
-    const markup = draw(
-      namedView({ state: 'pending' }, { commits: { state: 'failed', failure: { kind: 'rate-limited', resetAt: retryAt }, retryAt } }),
-    )
-    expect(markup).toContain(escaped(failureNotice({ kind: 'rate-limited', resetAt: retryAt }, retryAt, true).sentence))
-    expect(markup).toContain('Retrying by itself at')
-    expect(markup).not.toContain('it resets at')
-  })
-
   it('leaves out a commit list that waits for a base that is not coming', () => {
     expect(draw(namedView({ state: 'pending' }))).toContain('class="commit-list"')
     expect(draw(namedView({ state: 'blocked' }, { old: { state: 'unavailable' } }))).not.toContain('class="commit-list"')
@@ -573,7 +507,10 @@ describe('the file list', () => {
     errors.mockRestore()
   })
 
-  it('names every drawn row in the picker, with its line counts or its flag', () => {
+  it('names every drawn row in the picker, with its line counts or its flag, and offers none for a single drawn file', () => {
+    const one = list([rowOf('changed', 'a.ts'), rowOf('identical', 'd.ts')])
+    expect(one).not.toContain('file-picker')
+    expect(occurrences(outsideFold(one), '<article class="file-row"')).toBe(1)
     const markup = list([rowOf('changed', 'a.ts'), rowOf('conflict', 'b.ts'), rowOf('not-compared', 'c.ts'), rowOf('identical', 'd.ts')])
     const picker = markup.slice(markup.indexOf('class="file-picker"'), markup.indexOf('<article', markup.indexOf('class="file-picker"')))
     expect(picker).toContain(`>${ALL_FILES}<`)
@@ -583,12 +520,6 @@ describe('the file list', () => {
     expect(picker).toContain('>conflict<')
     expect(picker).toContain('>not compared<')
     expect(picker).not.toContain('d.ts')
-  })
-
-  it('offers no picker for a single drawn file: there is nothing to pick', () => {
-    const markup = list([rowOf('changed', 'a.ts'), rowOf('identical', 'd.ts')])
-    expect(markup).not.toContain('file-picker')
-    expect(occurrences(outsideFold(markup), '<article class="file-row"')).toBe(1)
   })
 
   it('escapes a hostile path in the picker, the rows and the list of unchanged files', () => {

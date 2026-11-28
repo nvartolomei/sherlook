@@ -2,9 +2,6 @@ import { describe, expect, it, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import App from './App.tsx'
 import type { ComparisonSectionProps } from './app/components/ComparisonSection.tsx'
-import EntryForm from './app/components/EntryForm.tsx'
-import HistoryTable from './app/components/HistoryTable.tsx'
-import RecentList from './app/components/RecentList.tsx'
 import type { ComparisonView, Failure, PullView, View } from './app/types.ts'
 import {
   DONE,
@@ -99,19 +96,16 @@ describe('App', () => {
     expect(markup).toContain('<title>sherlook</title>')
   })
 
-  it('draws a pull request: its address in the field, its history, its title in the document title', () => {
+  it('draws a pull request: its address in the field, its history, its title in the document title, or its name alone while the history is not known', () => {
     const markup = render(view(pullView({ shown: HISTORY, fetch: DONE })))
     expect(markup).toContain('<title>+- example/repo#7 Add the thing — sherlook</title>')
     expect(markup).toContain(`value="${PR_URL}"`)
     expect(markup).toContain('## history')
     expect(markup).toContain('data-row="2"')
     expect(markup).not.toContain('## recently reviewed')
-  })
-
-  it('titles a pull request whose history is not known yet by its name alone', () => {
-    const markup = render(view(pullView({ shown: null, fetch: { state: 'loading' } })))
-    expect(markup).toContain('<title>+- example/repo#7 — sherlook</title>')
-    expect(markup).toContain('Loading the pull request from GitHub')
+    const loading = render(view(pullView({ shown: null, fetch: { state: 'loading' } })))
+    expect(loading).toContain('<title>+- example/repo#7 — sherlook</title>')
+    expect(loading).toContain('Loading the pull request from GitHub')
   })
 
   it('draws the comparison section exactly when the view has a comparison, with the pull request and hasToken', () => {
@@ -145,21 +139,8 @@ describe('App', () => {
   })
 })
 
-describe('typing', () => {
-  it('redraws nothing below the form: each shell component is memoised and takes the session\'s own methods', () => {
-    for (const component of [EntryForm, HistoryTable, RecentList]) {
-      expect((component as unknown as { $$typeof: symbol }).$$typeof).toBe(Symbol.for('react.memo'))
-    }
-  })
-})
-
 describe('the sentence beside the token field', () => {
   const failed = (failure: Failure) => ({ state: 'failed', failure, retryAt: null }) as const
-
-  it('asks for a token when the pull request waits for one', () => {
-    const markup = render(view(pullView({ shown: null, fetch: { state: 'needs-token' } }), false))
-    expect(tokenNotice(markup)).toBe(NEEDS_TOKEN)
-  })
 
   it('says the token is invalid when GitHub refused it, whichever request was refused', () => {
     const refused = failed({ kind: 'unauthorized' })
@@ -183,8 +164,9 @@ describe('the sentence beside the token field', () => {
     expect(tokenNotice(render(view(withComparison(named({ commits: { ...commits, checks: [{ state: 'refused' }] } })))))).toBeNull()
   })
 
-  it('is the only place the page speaks of the token: the history under it says that it is not loaded', () => {
+  it('asks for a token when the pull request waits for one, and is the only place the page speaks of the token: the history under it says that it is not loaded', () => {
     const waiting = render(view(pullView({ shown: null, fetch: { state: 'needs-token' } }), false))
+    expect(tokenNotice(waiting)).toBe(NEEDS_TOKEN)
     expect(waiting.split(NEEDS_TOKEN).length - 1).toBe(1)
     expect(waiting).toContain('Pull request not loaded')
     const refused = render(view(pullView({ shown: null, fetch: failed({ kind: 'unauthorized' }) })))

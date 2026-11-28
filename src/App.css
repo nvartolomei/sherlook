@@ -14,6 +14,14 @@
   --bg-conflict: #fff8c5;
   --font-sm: 12px;
   --page-pad: 24px;
+  /* A file header's height: a line of the path (14px at 1.4), 8px above and
+     below, its 1px bottom border. */
+  --row-head-height: calc(14px * 1.4 + 2 * 8px + 1px);
+  /* The header of a file shown in another view than the default. Solid, as
+     a header stuck to the top must hide the lines under it. */
+  --bg-own-view: color-mix(in srgb, var(--color-hunk) 10%, var(--bg));
+  /* The one line a file shows in a view that has no diff of it. */
+  --row-note-height: calc(var(--font-sm) * 1.4 + 2 * 6px);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -150,6 +158,8 @@ button {
 @media (max-width: 600px) {
   :root {
     --page-pad: 12px;
+    /* On a phone the switch stands under the path: its line (11px at 1.2) and the gap above it. */
+    --row-head-height: calc(14px * 1.4 + 4px + 11px * 1.2 + 2 * 8px + 1px);
   }
   .pr-input-row {
     flex-direction: column;
@@ -369,11 +379,29 @@ button {
   margin-top: 20px;
 }
 
-/* The last section is never shorter than the screen: when its content
-   gets shorter under the pointer (another commit, another push), the page
-   does not jump. */
-.files {
-  min-height: 100vh;
+/* A screen of room under the files: when a press makes them shorter (a
+   file collapsing to one line, another view, another commit), the browser
+   need not pull the page down to fill the window, so what is under the
+   pointer stays there. It is a screen less what stands with it when the
+   page is scrolled to its end and the last file is at its shortest: that
+   file from its header down (the header, one line, its 1px bottom border;
+   its top border is above the window) and the 12px under it; the section's
+   24px margin; the footer (48px above a line of --font-sm at 1.4); the
+   page's bottom padding. So at the end of the page the last file's header
+   is at the top of the window, and no higher. */
+.files-room {
+  height: calc(
+    100vh - (var(--row-head-height) + var(--row-note-height) + 1px + 12px) - 24px - (48px + var(--font-sm) * 1.4) -
+      var(--page-pad)
+  );
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--font-sm);
+  font-style: italic;
+  color: var(--text-dim);
+  opacity: 0.5;
+  user-select: none;
 }
 
 .versions {
@@ -615,12 +643,25 @@ button {
   white-space: nowrap;
 }
 
+/* A file shown in another view than the one on the files title line stands
+   out: its header tinted, and the view it shows in the colour of the gap
+   marks. */
+.file-row-head:has(.row-switch[data-own-view]) {
+  background: var(--bg-own-view);
+}
+
+.row-switch[data-own-view] .row-choice[aria-pressed='true'] {
+  color: var(--color-hunk);
+  font-weight: bold;
+}
+
 .row-choice {
   padding: 0 3px;
   border: 0;
   background: transparent;
   font-family: inherit;
   font-size: 11px;
+  line-height: 1.2;
   color: var(--text-dim);
 }
 

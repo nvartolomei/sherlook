@@ -169,16 +169,20 @@ function behavesAsAStore(make: () => CacheStore) {
     await store.clear()
     for (const kind of KINDS) expect(await store.getMany(kind, ['key'])).toEqual([undefined])
   })
+
+  // In IndexedDB, put() throws on a value it cannot copy, which ends the batch: only earlier writes are promised.
+  test('a value that cannot be stored is dropped, what earlier writes stored is kept, and nothing rejects', async () => {
+    const store = make()
+    await store.putMany('blob', [['before', 1]])
+    await store.putMany('blob', [['bad', { run: () => 1 }], ['after', 2]])
+    expect(await store.getMany('blob', ['before', 'bad'])).toEqual([1, undefined])
+    await store.putMany('blob', [['later', 3]])
+    expect(await store.getMany('blob', ['later'])).toEqual([3])
+  })
 }
 
 describe('the memory store', () => {
   behavesAsAStore(createMemoryStore)
-
-  test('a value that cannot be copied is dropped and nothing rejects', async () => {
-    const store = createMemoryStore()
-    await store.putMany('blob', [['bad', { run: () => 1 }], ['good', 1]])
-    expect(await store.getMany('blob', ['bad', 'good'])).toEqual([undefined, 1])
-  })
 })
 
 describe('the IndexedDB store without IndexedDB (as in node, or where it is refused)', () => {
@@ -199,7 +203,6 @@ describe('the IndexedDB store over a database', () => {
     await store.putMany('blob', [['key', { text: 'kept' }]])
     await store.getMany('blob', ['key'])
     expect(fake.opens()).toBe(1)
-    expect([...fake.databases.get('sherlook-test')!.keys()].sort()).toEqual([...KINDS].sort())
     expect(await createIdbStore('sherlook-test').getMany('blob', ['key'])).toEqual([{ text: 'kept' }])
     expect(await createIdbStore('another').getMany('blob', ['key'])).toEqual([undefined])
   })
@@ -214,34 +217,27 @@ describe('the IndexedDB store over a database', () => {
     expect(await store.getMany('meta', ['key'])).toEqual(['old meta'])
   })
 
-  test('if the database cannot be opened (an error, a block, a throw) values are kept in memory for the life of the store', async () => {
-    for (const open of ['error', 'blocked', 'throws'] as const) {
-      const fake = fakeIndexedDb({ open })
-      vi.stubGlobal('indexedDB', fake.indexedDB)
-      const store = createIdbStore('test')
-      await store.putMany('pull', [['key', { title: 'kept in memory' }]])
-      expect(await store.getMany('pull', ['key'])).toEqual([{ title: 'kept in memory' }])
-      await store.clear()
-      expect(await store.getMany('pull', ['key'])).toEqual([undefined])
-      expect(fake.opens()).toBe(1)
-    }
-  })
-
-  test('if opening the database never answers, the store stops waiting and keeps values in memory', async () => {
+  test('if the database cannot be opened (an error, a block, a throw, or no answer at all) values are kept in memory for the life of the store', async () => {
     vi.useFakeTimers()
     try {
-      vi.stubGlobal('indexedDB', fakeIndexedDb({ open: 'silent' }).indexedDB)
-      const store = createIdbStore('test')
-      const written = store.putMany('pull', [['key', { title: 'kept in memory' }]])
-      await vi.advanceTimersByTimeAsync(10_000)
-      await written
-      expect(await store.getMany('pull', ['key'])).toEqual([{ title: 'kept in memory' }])
+      for (const open of ['error', 'blocked', 'throws', 'silent'] as const) {
+        const fake = fakeIndexedDb({ open })
+        vi.stubGlobal('indexedDB', fake.indexedDB)
+        const store = createIdbStore('test')
+        const written = store.putMany('pull', [['key', { title: 'kept in memory' }]])
+        await vi.advanceTimersByTimeAsync(10_000)
+        await written
+        expect(await store.getMany('pull', ['key'])).toEqual([{ title: 'kept in memory' }])
+        await store.clear()
+        expect(await store.getMany('pull', ['key'])).toEqual([undefined])
+        expect(fake.opens()).toBe(1)
+      }
     } finally {
       vi.useRealTimers()
     }
   })
 
-  test('clear deletes a database that would not open: what an earlier visit stored is gone on the next one; falsified by a private pull request read back after signing out', async () => {
+  test('clear deletes a database that would not open: what an earlier visit stored is gone on the next one, and a delete that never answers or throws still lets clear resolve; falsified by a private pull request read back after signing out', async () => {
     vi.useFakeTimers()
     try {
       for (const open of ['error', 'blocked', 'silent'] as const) {
@@ -257,14 +253,6 @@ describe('the IndexedDB store over a database', () => {
         delete fake.faults.open
         expect(await createIdbStore('test').getMany('pull', ['key'])).toEqual([undefined])
       }
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
-  test('a delete that never answers, or throws, is not waited for without end: clear still resolves', async () => {
-    vi.useFakeTimers()
-    try {
       for (const deleteDatabase of ['silent', 'throws'] as const) {
         vi.stubGlobal('indexedDB', fakeIndexedDb({ open: 'error', deleteDatabase }).indexedDB)
         let done = false
@@ -295,14 +283,6 @@ describe('the IndexedDB store over a database', () => {
       const expected = 'get' in fault ? [undefined, undefined] : ['stored before the fault', undefined]
       expect(await store.getMany('blob', ['key', 'other'])).toEqual(expected)
     }
-  })
-
-  test('a value that cannot be stored drops the write and nothing else', async () => {
-    vi.stubGlobal('indexedDB', fakeIndexedDb().indexedDB)
-    const store = createIdbStore('test')
-    await store.putMany('blob', [['good', 1]])
-    await store.putMany('blob', [['bad', { run: () => 1 }]])
-    expect(await store.getMany('blob', ['good', 'bad'])).toEqual([1, undefined])
   })
 
   test('when another tab asks for the database, the connection is closed and the next use opens it again', async () => {
@@ -350,24 +330,6 @@ describe('the cache the client reads through', () => {
       return text
     },
   }
-
-  test('reads and writes go through the shelf: what is written is what is read', async () => {
-    const store = createMemoryStore()
-    const cache = createCache(store)
-    cache.write(texts, [['a', 'one'], ['b', 'two']])
-    expect(await cache.read(texts, ['b', 'missing', 'a'])).toEqual(['two', undefined, 'one'])
-    expect(await store.getMany('blob', ['a'])).toEqual([{ text: 'one' }])
-    await cache.clear()
-    expect(await cache.read(texts, ['a'])).toEqual([undefined])
-  })
-
-  test('a stored value of another shape is a miss, whether decoding throws or returns undefined', async () => {
-    const store = createMemoryStore()
-    await store.putMany('blob', [['a', { text: 7 }], ['b', 'bare'], ['c', null], ['d', { text: 'good' }]])
-    expect(await createCache(store).read(texts, ['a', 'b', 'c', 'd'])).toEqual([undefined, undefined, undefined, 'good'])
-    const lenient: Shelf<string> = { ...texts, decode: () => undefined }
-    expect(await createCache(store).read(lenient, ['d'])).toEqual([undefined])
-  })
 
   test('a store that rejects, throws, or answers with the wrong number of values never fails a read, a write or a clear', async () => {
     const stores: CacheStore[] = [

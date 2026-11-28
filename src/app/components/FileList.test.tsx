@@ -176,7 +176,7 @@ describe("a row's switch", () => {
     }
   })
 
-  it('presses the view the row shows, disables exactly the views not available, and says on each button what the title line says', () => {
+  it('presses the view the row shows, disables exactly the views not available, all of them on a row not loaded, and says on each button what the title line says', () => {
     const sets: readonly (readonly ViewName[])[] = [VIEW_NAMES, ['new'], ['interdiff', 'old']]
     for (const available of sets) {
       const shown = available[0]
@@ -188,9 +188,7 @@ describe("a row's switch", () => {
         expect(found.map((choice) => choice.title)).toEqual(VIEW_NAMES.map((name) => escaped(viewTitle(name, WHOLE))))
       }
     }
-  })
-
-  it('disables every view on a row whose own result is not there: it cannot be found elsewhere yet', () => {
+    // A row whose own result is not in cannot be found in another view yet.
     const partial: ResultView = { state: 'loading', listings: 3, partial: { planned: INTERDIFF, rows: [null, null, null, null] } }
     const markup = draw(namedView(partial, { views: { interdiff: { four: FOUR, result: partial, full: {} }, new: null, old: null } }))
     for (const row of articles(markup)) expect(rowChoices(row).map((choice) => choice.disabled)).toEqual([true, true, true])
@@ -299,22 +297,19 @@ describe('a row set to a view on its way', () => {
 
   it("keeps the diff it drew at the press under that view's pressed button, and marks the button of the view it waits for busy, with nothing beside its word; the loading line in its place falsifies it", () => {
     const states: readonly (OtherView | null)[] = [null, { four: null, result: { state: 'pending' }, full: {} }, loading]
-    for (const old of states) {
-      const row = articleOf(draw(comparison('interdiff', { old }), kept('old', 'interdiff')), 'kept.ts')
-      const state = old?.result.state ?? 'not asked'
-      expect(row, state).toContain('interdiff of kept')
+    // The last: a row set to "new", a view that is not the default, and then to "old".
+    const cases: readonly (readonly [Partial<NamedView['views']>, ViewName, string])[] = [
+      ...states.map((old) => [{ old }, 'interdiff', old?.result.state ?? 'not asked'] as const),
+      [{ new: ready('new'), old: loading }, 'new', 'from new'],
+    ]
+    for (const [others, prior, state] of cases) {
+      const row = articleOf(draw(comparison('interdiff', others), kept('old', prior)), 'kept.ts')
+      expect(row, state).toContain(`${prior} of kept`)
       expect(row, state).not.toContain(escaped(rowLoadingText('old', WHOLE)))
-      expect(row, state).toContain(button('interdiff', 'pressed'))
+      expect(row, state).toContain(button(prior, 'pressed'))
       expect(row, state).toContain(button('old', 'busy'))
       expect(row, state).not.toContain(SPINNER)
     }
-  })
-
-  it('keeps the diff of a view that is not the default: a row set to "new" and then to "old" draws "new" until "old" is there', () => {
-    const row = articleOf(draw(comparison('interdiff', { new: ready('new'), old: loading }), kept('old', 'new')), 'kept.ts')
-    expect(row).toContain('new of kept')
-    expect(row).toContain(button('new', 'pressed'))
-    expect(row).toContain(button('old', 'busy'))
   })
 
   it('draws the row of the view it is set to once that is there, with no button busy', () => {

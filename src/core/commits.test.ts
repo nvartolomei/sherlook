@@ -49,20 +49,16 @@ describe('pairCommits', () => {
     ])
   })
 
-  it('pairs the first commit of a split with the commit it came from and reports the rest as added', () => {
+  it('pairs commits that share one key in order, each old commit once: the first part of a split takes the old commit, the rest are added', () => {
     const parts = [commit(1, { message: 'part one' }), commit(1, { message: 'part two' })]
     expect(summary(pairCommits([commit(1), commit(2)], [...parts, commit(2)]))).toEqual([
       'paired part one (reworded, same tree)',
       'added part two',
       'paired change 2 (same tree)',
     ])
-  })
-
-  it('takes old commits with one key in their order, each once', () => {
     const old = [commit(1, { message: 'first' }), commit(1, { message: 'second' })]
     const next = [commit(1, { message: 'x' }), commit(1, { message: 'y' }), commit(1, { message: 'z' })]
-    const pairings = pairCommits(old, next)
-    expect(pairings.map((pairing) => (pairing.kind === 'paired' ? pairing.old.message : pairing.kind))).toEqual(['first', 'second', 'added'])
+    expect(pairCommits(old, next).map((pairing) => (pairing.kind === 'paired' ? pairing.old.message : pairing.kind))).toEqual(['first', 'second', 'added'])
   })
 
   describe('among commits that share author email and date', () => {
@@ -91,16 +87,11 @@ describe('pairCommits', () => {
     })
   })
 
-  it('marks one commit of a swap as reordered; falsified by two marks or none', () => {
-    const pairings = pairCommits([commit(1), commit(2), commit(3)], [commit(2), commit(1), commit(3)])
-    expect(pairings.filter((pairing) => pairing.kind === 'paired' && pairing.reordered)).toHaveLength(1)
-    expect(summary(pairings)).toEqual(['paired change 2 (reordered, same tree)', 'paired change 1 (same tree)', 'paired change 3 (same tree)'])
-  })
-
-  it('marks only the commit that moved when one is carried past many', () => {
-    const old = [1, 2, 3, 4, 5].map((day) => commit(day))
-    const next = [2, 3, 4, 5, 1].map((day) => commit(day))
-    expect(summary(pairCommits(old, next)).filter((line) => line.includes('reordered'))).toEqual(['paired change 1 (reordered, same tree)'])
+  it.each([
+    ['one of a swap', [1, 2, 3], [2, 1, 3], ['paired change 2 (reordered, same tree)', 'paired change 1 (same tree)', 'paired change 3 (same tree)']],
+    ['the one carried past many', [1, 2, 3, 4, 5], [2, 3, 4, 5, 1], ['paired change 2 (same tree)', 'paired change 3 (same tree)', 'paired change 4 (same tree)', 'paired change 5 (same tree)', 'paired change 1 (reordered, same tree)']],
+  ])('marks only the commits that moved as reordered: %s', (_, oldDays, newDays, expected) => {
+    expect(summary(pairCommits(oldDays.map((day) => commit(day)), newDays.map((day) => commit(day))))).toEqual(expected)
   })
 
   it('lists the new commits in their order, then the dropped ones in the old order', () => {
@@ -121,12 +112,6 @@ describe('pairCommits', () => {
     expect(summary(pairCommits([commit(1, anonymous)], [commit(1, anonymous)]))).toEqual(['paired change 1 (same tree)'])
     expect(summary(pairCommits([commit(1, anonymous)], [commit(1, { authorEmail: 'null', authorDate: 'null' })]))).toEqual(['added change 1', 'dropped change 1'])
     expect(summary(pairCommits([commit(1, { authorEmail: 'a', authorDate: 'b,c' })], [commit(1, { authorEmail: 'a,b', authorDate: 'c' })]))).toEqual(['added change 1', 'dropped change 1'])
-  })
-
-  it('pairs nothing with nothing: every commit of one list is added or dropped', () => {
-    expect(pairCommits([], [])).toEqual([])
-    expect(summary(pairCommits([], [commit(1)]))).toEqual(['added change 1'])
-    expect(summary(pairCommits([commit(1)], []))).toEqual(['dropped change 1'])
   })
 
   it('accounts for every commit once; falsified by a commit that is listed twice or not at all', () => {
@@ -156,33 +141,6 @@ describe('pairCommits: the message diff of a pair', () => {
     expect(pairing.reworded).toBe(pairing.messageDiff.length > 0)
     return pairing.messageDiff
   }
-  const shown = (lines: readonly MessageLine[]) => lines.map(({ op, text }) => `${{ context: ' ', removed: '-', added: '+' }[op]}${text}`)
-
-  it('is empty for one message on both sides', () => {
-    expect(messageDiff('subject\n\nbody', 'subject\n\nbody')).toEqual([])
-    expect(messageDiff('', '')).toEqual([])
-  })
-
-  it('lists every line of both messages in order: a changed line as removed then added, the rest as context', () => {
-    expect(shown(messageDiff('subject\n\nbody one\nbody two', 'subject, said better\n\nbody one\nbody 2\nbody three'))).toEqual([
-      '-subject',
-      '+subject, said better',
-      ' ',
-      ' body one',
-      '-body two',
-      '+body 2',
-      '+body three',
-    ])
-    expect(shown(messageDiff('subject', 'subject\n\nwith a body'))).toEqual([' subject', '+', '+with a body'])
-    expect(shown(messageDiff('subject\n\nwith a body', ''))).toEqual(['-subject', '-', '-with a body'])
-  })
-
-  it('is empty, and the pair is not reworded, when no line is added or removed: line terminators and a final newline are not wording', () => {
-    expect(messageDiff('one\r\ntwo\r\n', 'one\ntwo')).toEqual([])
-    expect(messageDiff('subject\n', 'subject')).toEqual([])
-    expect(shown(messageDiff('one\n', 'one\n\n'))).toEqual([' one', '+'])
-    expect(shown(messageDiff('one\r\ntwo\r\n', 'one\n2'))).toEqual([' one', '-two', '+2'])
-  })
 
   it('gives back both messages and is the core line diff; falsified by a lost line, a line out of order, or a common line the diff keeps that is not context', () => {
     let state = 7

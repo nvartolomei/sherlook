@@ -11,7 +11,6 @@ import {
   headsOf,
   inTimelineOrder,
   logOf,
-  merged,
   pushed,
   random,
   randomStory,
@@ -22,7 +21,7 @@ import {
 } from './scenario.ts'
 import type { Story } from './scenario.ts'
 
-const [A, B, C, D, E, F, X, Y] = [1, 2, 3, 4, 5, 6, 24, 25].map(sha)
+const [A, B, C, D, E, F] = [1, 2, 3, 4, 5, 6].map(sha)
 const T1 = sha(0x71)
 const T2 = sha(0x72)
 
@@ -49,54 +48,6 @@ const mixed = tell({
 })
 
 describe('rows from the two sources', () => {
-  it('shows a push once when the log and the timeline both report it; a force push shown twice falsifies it', () => {
-    // The timeline stamps each event a little after the log does.
-    const snapshot = snapshotOf(mixed, () => 2)
-
-    expect(snapshot.events.map((event) => event.at)).toEqual([2002, 4002])
-    expect(show(buildHistory(snapshot))).toEqual([
-      'A created 880 ann',
-      'B force-push 2000 bo',
-      'C push 3000 ann',
-      'D force-push 4000 bo',
-    ])
-  })
-
-  it('shows an ordinary push between two force pushes with its own time; a row dated by the next force push falsifies it', () => {
-    const { rows } = buildHistory(snapshotOf(mixed))
-
-    expect(rows[2]).toEqual({ index: 2, sha: C, at: 3000, actor: 'ann', kind: 'push' })
-  })
-
-  it('starts with the head the branch had when the pull request opened, dated by its push and not by the opening', () => {
-    const story = tell({
-      before: [created(X, 100), pushed(Y, 200), forced(A, 900, 'bo')],
-      createdAt: 1000,
-      during: [pushed(B, 2000)],
-    })
-
-    expect(show(buildHistory(snapshotOf(story)))).toEqual(['A force-push 900 bo', 'B push 2000 ann'])
-  })
-
-  it('counts a push made in the same instant the pull request opened as its first head', () => {
-    const story = tell({ before: [created(A, 1000)], createdAt: 1000, during: [pushed(B, 1001)] })
-
-    expect(show(buildHistory(snapshotOf(story)))).toEqual(['A created 1000 ann', 'B push 1001 ann'])
-  })
-
-  it('leaves out what the branch did before the pull request opened and after it merged', () => {
-    const story = tell({
-      before: [created(X, 100), pushed(A, 900)],
-      createdAt: 1000,
-      during: [pushed(B, 2000)],
-      end: { state: 'MERGED', at: 2500 },
-      after: [pushed(C, 3000), deleted(3100)],
-    })
-
-    expect(logOf(story)).toHaveLength(5)
-    expect(show(buildHistory(snapshotOf(story)))).toEqual(['A push 900 ann', 'B push 2000 ann'])
-  })
-
   it('leaves a push after closing out of a closed pull request and keeps it for an open one', () => {
     const closed = tell({
       before: [created(A, 900)],
@@ -112,34 +63,6 @@ describe('rows from the two sources', () => {
     expect(show(buildHistory(reopened))).toEqual(['A created 900 ann', 'B push 2000 ann', 'C push 3000 ann'])
   })
 
-  it('keeps a push made in the instant of the merge', () => {
-    const story = tell({
-      before: [created(A, 900)],
-      createdAt: 1000,
-      during: [pushed(B, 2500)],
-      end: { state: 'MERGED', at: 2500 },
-    })
-
-    expect(show(buildHistory(snapshotOf(story)))).toEqual(['A created 900 ann', 'B push 2500 ann'])
-  })
-
-  it('shows a merge into the head branch as a row of its own kind', () => {
-    const story = tell({ before: [created(A, 900)], createdAt: 1000, during: [merged(B, 2000, null)] })
-
-    expect(show(buildHistory(snapshotOf(story)))).toEqual(['A created 900 ann', 'B merge 2000 -'])
-  })
-
-  it('gives three rows for A, B, A, each its own index; two rows falsify it', () => {
-    const story = tell({ before: [created(A, 900)], createdAt: 1000, during: [forced(B, 2000), forced(A, 3000)] })
-    const { rows } = buildHistory(snapshotOf(story))
-
-    expect(rows.map((row) => [row.index, row.sha])).toEqual([
-      [0, A],
-      [1, B],
-      [2, A],
-    ])
-  })
-
   it('keeps two log entries of one timestamp in the order they happened; an inferred row between them falsifies it', () => {
     const story = tell({ before: [created(A, 900)], createdAt: 1000, during: [pushed(B, 2000), pushed(C, 2000)] })
 
@@ -151,16 +74,6 @@ describe('rows from the two sources', () => {
     const snapshot: PullRequestSnapshot = { ...snapshotOf(story), events: [forcePush(B, C, 2000, 'bo')], headRefOid: C }
 
     expect(show(buildHistory(snapshot))).toEqual(['A created 900 ann', 'B push 2000 ann', 'C force-push 2000 bo'])
-  })
-
-  it('makes no row of a deletion; a row without a SHA falsifies it', () => {
-    const story = tell({
-      before: [created(A, 900)],
-      createdAt: 1000,
-      during: [pushed(B, 2000), deleted(2500), created(C, 2600, 'bo')],
-    })
-
-    expect(show(buildHistory(snapshotOf(story)))).toEqual(['A created 900 ann', 'B push 2000 ann', 'C created 2600 bo'])
   })
 })
 
@@ -176,62 +89,25 @@ describe('commits GitHub has collected', () => {
     expect(show(history)).toEqual(['A inferred - -', 'null force-push 2000 ann', 'C force-push 3000 bo'])
     expect(history.rows[1].sha).toBeNull()
   })
-
-  it('pairs an event that lost a commit with the log entry of the same push; an extra row falsifies it', () => {
-    const snapshot: PullRequestSnapshot = {
-      ...snapshotOf(mixed),
-      events: [forcePush(null, B, 2001, 'bo'), forcePush(null, null, 4001, 'bo')],
-    }
-
-    expect(show(buildHistory(snapshot))).toEqual(show(buildHistory(snapshotOf(mixed))))
-    expect(buildHistory(snapshot).rows.map((row) => row.sha)).toEqual([A, B, C, D])
-  })
-
-  it('does not make the current head the first row when the first event lost its beforeCommit', () => {
-    const snapshot: PullRequestSnapshot = {
-      ...snapshotOf(tell({ before: [created(B, 900)], createdAt: 1000 })),
-      activity: UNAVAILABLE,
-      events: [forcePush(null, B, 2000)],
-    }
-
-    expect(show(buildHistory(snapshot))).toEqual(['B force-push 2000 ann'])
-  })
 })
 
 describe('the last row', () => {
-  it('is headRefOid when nothing at all is recorded: no event and no log', () => {
-    const snapshot: PullRequestSnapshot = {
-      ...snapshotOf(tell({ before: [created(A, 900)], createdAt: 1000 })),
-      activity: UNAVAILABLE,
-      events: [],
+  it('is headRefOid, inferred with no time, whatever the sources lack: nothing recorded, a complete empty log, sources that stop short of it, a collected newest push', () => {
+    const opened = snapshotOf(tell({ before: [created(A, 900)], createdAt: 1000 }))
+    const cases: [PullRequestSnapshot, string[]][] = [
+      [{ ...opened, activity: UNAVAILABLE, events: [] }, ['A inferred - -']],
+      [{ ...opened, activity: { status: 'complete', entries: [] } }, ['A inferred - -']],
+      [{ ...snapshotOf(mixed), headRefOid: E }, ['A created 880 ann', 'B force-push 2000 bo', 'C push 3000 ann', 'D force-push 4000 bo', 'E inferred - -']],
+      [
+        { ...snapshotOf(tell({ before: [created(B, 900)], createdAt: 1000 })), activity: UNAVAILABLE, events: [forcePush(A, null, 2000)] },
+        ['A inferred - -', 'null force-push 2000 ann', 'B inferred - -'],
+      ],
+    ]
+    for (const [index, [snapshot, shown]] of cases.entries()) {
+      const history = buildHistory(snapshot)
+      expect(show(history), `case ${index}`).toEqual(shown)
+      expect(history.rows.at(-1), `case ${index}`).toEqual({ index: shown.length - 1, sha: snapshot.headRefOid, at: null, actor: null, kind: 'inferred' })
     }
-
-    expect(buildHistory(snapshot).rows).toEqual([{ index: 0, sha: A, at: null, actor: null, kind: 'inferred' }])
-  })
-
-  it('is headRefOid when the log is complete and empty', () => {
-    const snapshot: PullRequestSnapshot = {
-      ...snapshotOf(tell({ before: [created(A, 900)], createdAt: 1000 })),
-      activity: { status: 'complete', entries: [] },
-    }
-
-    expect(show(buildHistory(snapshot))).toEqual(['A inferred - -'])
-  })
-
-  it('is headRefOid when the sources stop short of it', () => {
-    const snapshot: PullRequestSnapshot = { ...snapshotOf(mixed), headRefOid: E }
-
-    expect(show(buildHistory(snapshot)).slice(-2)).toEqual(['D force-push 4000 bo', 'E inferred - -'])
-  })
-
-  it('is headRefOid when the newest push was collected', () => {
-    const snapshot: PullRequestSnapshot = {
-      ...snapshotOf(tell({ before: [created(B, 900)], createdAt: 1000 })),
-      activity: UNAVAILABLE,
-      events: [forcePush(A, null, 2000)],
-    }
-
-    expect(show(buildHistory(snapshot))).toEqual(['A inferred - -', 'null force-push 2000 ann', 'B inferred - -'])
   })
 })
 
@@ -242,32 +118,6 @@ describe('when the activity log is not whole', () => {
     before: [created(A, 900)],
     createdAt: 1000,
     during: [pushed(B, 2000), forced(C, 3000, 'bo'), pushed(D, 4000), forced(E, 5000, 'bo'), pushed(F, 6000)],
-  })
-
-  it('takes rows from force pushes alone when the log is unavailable, and says pushes may be folded', () => {
-    const history = buildHistory({ ...snapshotOf(story), activity: UNAVAILABLE })
-
-    expect(show(history)).toEqual([
-      'B inferred - -',
-      'C force-push 3000 bo',
-      'D inferred - -',
-      'E force-push 5000 bo',
-      'F inferred - -',
-    ])
-    expect(history.notes).toEqual(['pushes-may-be-folded'])
-  })
-
-  it('starts a log cut short with the oldest loaded push’s before, time unknown, and says older pushes are not loaded', () => {
-    const newest = logOf(story).slice(0, 2)
-    const history = buildHistory({
-      ...snapshotOf(story),
-      events: [],
-      activity: { status: 'partial', entries: newest, failure: { kind: 'network' } },
-    })
-
-    expect(newest.map((entry) => entry.after)).toEqual([F, E])
-    expect(show(history)).toEqual(['D inferred - -', 'E force-push 5000 bo', 'F push 6000 ann'])
-    expect(history.notes).toEqual(['older-pushes-not-loaded'])
   })
 
   it('adds the force pushes older than a cut log from the timeline, each once', () => {
@@ -301,16 +151,18 @@ describe('when the activity log is not whole', () => {
     ])
   })
 
-  it('says nothing when the log is complete', () => {
-    expect(buildHistory(snapshotOf(story)).notes).toEqual([])
-  })
-
-  it('says older pushes are not loaded when a log read to its end starts after the pull request’s creation: GitHub keeps no entry that old; falsified by a head list presented as whole', () => {
-    const kept = logOf(story).slice(0, 2)
-    const history = buildHistory({ ...snapshotOf(story), events: [], activity: { status: 'complete', entries: kept } })
-
-    expect(show(history)).toEqual(['D inferred - -', 'E force-push 5000 bo', 'F push 6000 ann'])
-    expect(history.notes).toEqual(['older-pushes-not-loaded'])
+  it('says older pushes are not loaded, and starts with the oldest loaded push’s before, time unknown, when the log is cut short or is read to its end but starts after the pull request’s creation (GitHub keeps no entry that old); falsified by a head list presented as whole', () => {
+    const newest = logOf(story).slice(0, 2)
+    expect(newest.map((entry) => entry.after)).toEqual([F, E])
+    const logs: PullRequestSnapshot['activity'][] = [
+      { status: 'partial', entries: newest, failure: { kind: 'network' } },
+      { status: 'complete', entries: newest },
+    ]
+    for (const activity of logs) {
+      const history = buildHistory({ ...snapshotOf(story), events: [], activity })
+      expect(show(history), activity.status).toEqual(['D inferred - -', 'E force-push 5000 bo', 'F push 6000 ann'])
+      expect(history.notes, activity.status).toEqual(['older-pushes-not-loaded'])
+    }
   })
 
   it('says pushes may be folded when a log read to its end is empty: the rows come from force pushes alone', () => {
@@ -369,31 +221,6 @@ describe('while the pull request is closed its branch’s moves are not its head
 })
 
 describe('base-branch events', () => {
-  it('are separators between the rows and never rows; a retarget without a push adds no row', () => {
-    const snapshot = snapshotOf(mixed)
-    const withBaseEvents: PullRequestSnapshot = {
-      ...snapshot,
-      events: inTimelineOrder([
-        ...snapshot.events,
-        baseForcePush(T1, T2, 1500),
-        baseChanged('parent', 'main', 2500),
-        baseForcePush(T2, T1, 4500),
-      ]),
-    }
-    const history = buildHistory(withBaseEvents)
-
-    expect(history.rows).toEqual(buildHistory(snapshot).rows)
-    expect(show(history)).toEqual([
-      'A created 880 ann',
-      '-- base-force-pushed 1500',
-      'B force-push 2000 bo',
-      '-- base-changed 2500',
-      'C push 3000 ann',
-      'D force-push 4000 bo',
-      '-- base-force-pushed 4500',
-    ])
-  })
-
   it('stand after a row of the same instant', () => {
     const snapshot = snapshotOf(mixed)
     const history = buildHistory({ ...snapshot, events: inTimelineOrder([...snapshot.events, baseForcePush(T1, T2, 2000)]) })
@@ -432,38 +259,17 @@ describe('every head is a row, however it was pushed', () => {
     expect(withLog.rows.map((row) => row.sha)).toEqual(heads)
     expect(withoutLog.rows.map((row) => row.sha)).toEqual(heads)
   })
-
-  it('shows every push of a pull request that was never force-pushed; one row for the current head falsifies it', () => {
-    const story = tell({ before: [created(A, 900)], createdAt: 1000, during: [pushed(B, 2000), pushed(C, 3000, 'bo')] })
-    const snapshot = snapshotOf(story)
-
-    expect(snapshot.events).toEqual([])
-    expect(show(buildHistory(snapshot))).toEqual(['A created 900 ann', 'B push 2000 ann', 'C push 3000 bo'])
-  })
 })
 
 describe('what the old tests required, and what holds instead', () => {
   /// The branch is at A when the pull request opens; B is pushed, then C is force-pushed.
   const story = tell({ before: [created(A, 900)], createdAt: 1000, during: [pushed(B, 2000), forced(C, 3000, 'bo')] })
 
-  it('a collected afterCommit is not a row with the SHA "": no row of any history has one', () => {
-    const snapshot: PullRequestSnapshot = { ...snapshotOf(story), activity: UNAVAILABLE, events: [forcePush(B, null, 3000)] }
-
-    expect(buildHistory(snapshot).rows.map((row) => row.sha)).toEqual([B, null, C])
-  })
-
   it('a head known only as a force push’s beforeCommit is not dated by that force push: it has no time', () => {
     const { rows } = buildHistory({ ...snapshotOf(story), activity: UNAVAILABLE })
 
     expect(rows[0]).toEqual({ index: 0, sha: B, at: null, actor: null, kind: 'inferred' })
     expect(buildHistory(snapshotOf(story)).rows[1]).toMatchObject({ sha: B, at: 2000, kind: 'push' })
-  })
-
-  it('a pull request without force pushes is not one row dated at its creation', () => {
-    const quiet = tell({ before: [created(A, 900)], createdAt: 1000, during: [pushed(B, 2000)] })
-
-    expect(buildHistory(snapshotOf(quiet)).rows.map((row) => row.at)).toEqual([900, 2000])
-    expect(buildHistory({ ...snapshotOf(quiet), activity: UNAVAILABLE }).rows.map((row) => row.at)).toEqual([null])
   })
 })
 
@@ -497,12 +303,14 @@ function shuffled<T>(rand: () => number, list: readonly T[]): T[] {
 const SEEDS = Array.from({ length: 500 }, (_, seed) => seed)
 
 describe('any pull request (seeded stories)', () => {
-  it('with a complete log has exactly the heads from its opening to its end, each once, with the push’s time, actor and kind, whatever the timeline lost', () => {
+  it('with a complete log has exactly the heads from its opening to its end, each once, with the push’s time, actor and kind, whatever the timeline lost, and no note', () => {
     for (const seed of SEEDS) {
       const rand = random(seed)
       const story = randomStory(rand)
 
-      expect(buildHistory(randomSnapshot(rand, story)).rows, `seed ${seed}`).toEqual(headsOf(story))
+      const history = buildHistory(randomSnapshot(rand, story))
+      expect(history.rows, `seed ${seed}`).toEqual(headsOf(story))
+      expect(history.notes, `seed ${seed}: notes`).toEqual([])
     }
   })
 

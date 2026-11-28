@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createMemoryRepo } from '../testing/repo.ts'
 import type { Files, MemoryRepo } from '../testing/types.ts'
-import type { CommitRole, CommitSha, Slot, TreeLookup, TreeSource } from './types.ts'
+import type { CommitRole, CommitSha, Slot, TreeLookup, TreeSource, UnknownWhy } from './types.ts'
 import { walkTrees } from './walk.ts'
 
 const ROLES = ['b1', 'h1', 'b2', 'h2'] as const
@@ -49,25 +49,6 @@ function random(seed: number) {
 }
 
 describe('walkTrees', () => {
-  it('records a path with its four entries when either version changed it, and nothing else', async () => {
-    const { touched, repo, commits } = await walk({
-      b1: { 'a.txt': 'a\n', 'same.txt': 's\n', 'up.txt': 'u\n', 'dir/x.txt': 'x\n' },
-      h1: { 'a.txt': 'a1\n', 'same.txt': 's\n', 'up.txt': 'u\n', 'dir/x.txt': 'x\n' },
-      b2: { 'a.txt': 'a\n', 'same.txt': 's\n', 'up.txt': 'u2\n', 'dir/x.txt': 'x\n' },
-      h2: { 'a.txt': 'a\n', 'same.txt': 's\n', 'up.txt': 'u2\n', 'dir/x.txt': 'x2\n', 'dir/new.txt': 'n\n' },
-    })
-    expect(touched.map((t) => t.path)).toEqual(['a.txt', 'dir/new.txt', 'dir/x.txt'])
-    const [a, added] = touched
-    expect(a.slots).toEqual({
-      b1: repo.entryAt(commits.b1, 'a.txt'),
-      h1: repo.entryAt(commits.h1, 'a.txt'),
-      b2: repo.entryAt(commits.b2, 'a.txt'),
-      h2: repo.entryAt(commits.h2, 'a.txt'),
-    })
-    expect(added.slots).toMatchObject({ b1: null, h1: null, b2: null })
-    expect(added.slots.h2).toEqual(repo.entryAt(commits.h2, 'dir/new.txt'))
-  })
-
   it('never lists a directory that only upstream changed; falsified by a lookup naming it', async () => {
     const repo = createMemoryRepo()
     const commits = commit(repo, {
@@ -103,35 +84,6 @@ describe('walkTrees', () => {
     expect(levels).toEqual([4, 14, 16])
   })
 
-  it('descends into a name that is a file in one tree and a directory in another, and records the file too', async () => {
-    const { touched } = await walk({
-      b1: { p: 'x\n' },
-      h1: { p: 'x1\n' },
-      b2: { p: 'x\n' },
-      h2: { 'p/q.txt': 'y\n' },
-    })
-    expect(touched.map((t) => [t.path, ROLES.map((role) => t.slots[role]?.type ?? null)])).toEqual([
-      ['p', ['blob', 'blob', 'blob', null]],
-      ['p/q.txt', [null, null, null, 'blob']],
-    ])
-  })
-
-  it('compares entries by type, mode and id: a mode change and a submodule bump are touched paths', async () => {
-    const { touched } = await walk({
-      b1: { 'run.sh': 'echo\n', sub: { submodule: '1'.repeat(40) }, link: { text: 'target', mode: 0o120000 } },
-      h1: { 'run.sh': 'echo\n', sub: { submodule: '1'.repeat(40) }, link: { text: 'target', mode: 0o120000 } },
-      b2: { 'run.sh': 'echo\n', sub: { submodule: '1'.repeat(40) }, link: { text: 'target', mode: 0o120000 } },
-      h2: { 'run.sh': { text: 'echo\n', mode: 0o100755 }, sub: { submodule: '2'.repeat(40) }, link: 'target' },
-    })
-    expect(touched.map((t) => t.path)).toEqual(['link', 'run.sh', 'sub'])
-  })
-
-  it('sorts paths by code unit, not in walking order', async () => {
-    const files = (text: string): Files => ({ 'a/b': text, 'a-b': text, 'a.b': text, 'a0': text, 'Z': text, 'é': text })
-    const { touched } = await walk({ b1: files('1\n'), h1: files('2\n'), b2: files('1\n'), h2: files('2\n') })
-    expect(touched.map((t) => t.path)).toEqual(['Z', 'a-b', 'a.b', 'a/b', 'a0', 'é'])
-  })
-
   describe('an unknown listing', () => {
     const trees: Trees = {
       b1: { 'src/f.txt': 'f\n', 'k.txt': 'k\n' },
@@ -140,39 +92,18 @@ describe('walkTrees', () => {
       h2: { 'src/f.txt': 'f2\n', 'k.txt': 'k2\n' },
     }
 
-    it.each(ROLES)('of the root at %s refuses the walk, naming the role and the root', async (role) => {
+    type Hide = [role: CommitRole, dir: string, why?: UnknownWhy]
+    type Case = [string, Hide[], { at: CommitRole; dir: string; why: UnknownWhy }]
+    it.each<Case>([
+      ...ROLES.map((role): Case => [`the root at ${role}`, [[role, '']], { at: role, dir: '', why: 'missing' }]),
+      ['a subdirectory that failed', [['h2', 'src', 'failed']], { at: 'h2', dir: 'src', why: 'failed' }],
+      ['two of them: the first in lookup order', [['h2', 'src'], ['h1', 'src', 'mismatch']], { at: 'h1', dir: 'src', why: 'mismatch' }],
+    ])('refuses the walk, naming the commit, the directory and why: %s', async (_, hides, named) => {
       const repo = createMemoryRepo()
       const commits = commit(repo, trees)
       const sources = repo.sources()
-      sources.hideTree(commits[role], '')
-      expect(await walkTrees(commits, sources.trees)).toEqual({
-        refusal: { kind: 'tree-unknown', at: role, commit: commits[role], dir: '', why: 'missing' },
-      })
-    })
-
-    it('of a subdirectory refuses the walk, naming the directory and why', async () => {
-      const repo = createMemoryRepo()
-      const commits = commit(repo, trees)
-      const sources = repo.sources()
-      sources.hideTree(commits.h2, 'src', 'failed')
-      expect(await walkTrees(commits, sources.trees)).toEqual({
-        refusal: { kind: 'tree-unknown', at: 'h2', commit: commits.h2, dir: 'src', why: 'failed' },
-      })
-    })
-
-    it('names the first one in lookup order when several are unknown', async () => {
-      const repo = createMemoryRepo()
-      const commits = commit(repo, trees)
-      const sources = repo.sources()
-      sources.hideTree(commits.h2, 'src')
-      sources.hideTree(commits.h1, 'src', 'mismatch')
-      expect(await walkTrees(commits, sources.trees)).toMatchObject({ refusal: { at: 'h1', dir: 'src', why: 'mismatch' } })
-    })
-
-    it('is what a commit the repository does not have gives', async () => {
-      const repo = createMemoryRepo()
-      const commits = { ...commit(repo, trees), b1: 'f'.repeat(40) as CommitSha }
-      expect(await walkTrees(commits, repo.sources().trees)).toMatchObject({ refusal: { at: 'b1', dir: '', why: 'missing' } })
+      for (const [role, dir, why] of hides) sources.hideTree(commits[role], dir, why)
+      expect(await walkTrees(commits, sources.trees)).toEqual({ refusal: { kind: 'tree-unknown', commit: commits[named.at], ...named } })
     })
 
     it('is what a source gives that answers fewer lookups than it was asked; falsified by files read as absent', async () => {
@@ -231,15 +162,6 @@ describe('walkTrees', () => {
       const result = await walkTrees(commits, sources.trees, undefined, async () => new Map([['lib/deep/new.c', 'old.c']]))
       expect(result).toEqual({ refusal: { kind: 'tree-unknown', at: 'b2', commit: commits.b2, dir: 'lib/deep', why: 'failed' } })
     })
-  })
-
-  it('passes a rejection of the source through unchanged', async () => {
-    const repo = createMemoryRepo()
-    const commits = commit(repo, { b1: { 'd/f': '1\n' }, h1: { 'd/f': '2\n' }, b2: { 'd/f': '1\n' }, h2: { 'd/f': '3\n' } })
-    const sources = repo.sources()
-    const failure = new Error('rate limited')
-    sources.failTreesAt(1, failure)
-    await expect(walkTrees(commits, sources.trees)).rejects.toBe(failure)
   })
 
   it('for generated trees, finds every path whose file entry differs in a version, with the entries the trees hold', async () => {

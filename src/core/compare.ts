@@ -1,7 +1,7 @@
 import { blobsNeeded, planRow } from './entries.ts'
 import type { Plan } from './entries.ts'
 import { computeRow } from './row.ts'
-import { formRows } from './rows.ts'
+import { formRows, sideLabels } from './rows.ts'
 import type { RowIdentity } from './rows.ts'
 import type {
   BlobAnswer,
@@ -69,8 +69,11 @@ async function walkRows(input: CompareInput, sources: Sources, observer?: Compar
   })
   if ('refusal' in walk) return walk
   const renames = { old: input.renames.old, new: input.renames.new, upstream }
-  const { rows: identities, renamesFollowed, upstreamRenamesFollowed } = formRows(walk.touched, renames)
-  return { commits, identities, renamesFollowed, upstreamRenamesFollowed }
+  const formed = formRows(walk.touched, renames)
+  // With an empty version, every file would be the other version's alone.
+  const sided = input.old.base !== input.old.head && input.new.base !== input.new.head
+  const identities = sided ? formed.rows.map((row) => ({ ...row, labels: [...row.labels, ...sideLabels(row)] })) : formed.rows
+  return { commits, identities, renamesFollowed: formed.renamesFollowed, upstreamRenamesFollowed: formed.upstreamRenamesFollowed }
 }
 
 /// The distinct blobs a row reads, each under the limit unless exempt from it.

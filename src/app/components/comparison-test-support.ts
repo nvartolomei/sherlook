@@ -34,7 +34,7 @@ export type NamedView = Extract<ComparisonView, { kind: 'named' }>
 
 export { PR, oid, sha }
 export const FOUR: Four = { b1: sha('1'), h1: sha('2'), b2: sha('3'), h2: sha('4') }
-export const NO_SLOTS = { o: null, a: null, u: null, n: null }
+const NO_SLOTS = { o: null, a: null, u: null, n: null }
 
 /// What an attacker would put in a path, a message or a line.
 export const HOSTILE = '<img src=x onerror=alert(1)>'

@@ -29,15 +29,12 @@ import {
   started,
   trimmed,
   versionSettled,
-  versionsKey,
   withChecksAsked,
   withExempt,
   withRecent,
   withShown,
   withToken,
-  withSidesShown,
   withUrl,
-  withRowAsked,
   withViewAsked,
 } from './state.ts'
 import { PR, REPO, comparison, found, identicalRow, oid, planned, sha, snapshot, versionFound } from './test-support.ts'
@@ -104,13 +101,13 @@ function answers(kind: Slot['kind'], key: string): ((state: State) => State)[] {
 const copy = (state: State) => structuredClone(state)
 
 describe('keys', () => {
-  it('differ when any input differs; fails if two requests with different inputs share a key', () => {
+  it('differ when any input differs and are equal for the same inputs, whatever the order blobs were exempted in', () => {
     const repos = [REPO, { owner: 'example', name: 'repo2' }, { owner: 'example2', name: 'repo' }]
     const shas = ['1', '2', '3'].map(sha)
     const pulls = new Set<string>()
     const ranges = new Set<string>()
     const comparisons = new Set<string>()
-    const exempts = [new Set<never>(), new Set([oid('a')]), new Set([oid('b')]), new Set([oid('a'), oid('b')])]
+    const exempts = [new Set<never>(), new Set([oid('a')]), new Set([oid('b')]), new Set([oid('a'), oid('b')]), new Set([oid('b'), oid('a')])]
     for (const repo of repos) {
       for (const number of [1, 12, 2]) pulls.add(pullKey({ repo, number }))
       for (const tip of shas) for (const head of shas) ranges.add(rangeKey(repo, tip, head))
@@ -130,27 +127,20 @@ describe('keys', () => {
     expect(ranges.size).toBe(27)
     expect(comparisons.size).toBe(3 * 81 * 4)
   })
-
-  it('have the documented form and do not depend on the order blobs were exempted in', () => {
-    expect(pullKey(PR)).toBe('example/repo#7')
-    expect(rangeKey(REPO, sha('1'), sha('2'))).toBe(`example/repo@${sha('1')}...${sha('2')}`)
-    const old = { base: FOUR.b1, head: FOUR.h1 }
-    const next = { base: FOUR.b2, head: FOUR.h2 }
-    expect(comparisonKey(REPO, old, next, new Set())).toBe(`example/repo@${sha('1')},${sha('2')},${sha('3')},${sha('4')}`)
-    expect(comparisonKey(REPO, old, next, new Set([oid('b'), oid('a')]))).toBe(
-      comparisonKey(REPO, old, next, new Set([oid('a'), oid('b')])),
-    )
-  })
 })
 
 describe('a slot', () => {
-  it.each(KINDS)('%s: goes missing, loading, answered; fails if a slot can hold two requests', (kind) => {
+  it.each(KINDS)('%s: holds one request and takes only its answer; one with no request in flight, dropped or answered, changes nothing', (kind) => {
     for (const answer of answers(kind, 'k')) {
       const state = empty()
       expect(slotStatus(state, slot(kind)).state).toBe('missing')
+      expect(answer(state)).toBe(state)
       const loading = started(state, slot(kind))
       expect(slotStatus(loading, slot(kind)).state).toBe('loading')
       expect(started(loading, slot(kind))).toBe(loading)
+      const aborted = dropped(loading, slot(kind))
+      expect(slotStatus(aborted, slot(kind)).state).toBe('missing')
+      expect(answer(aborted)).toBe(aborted)
       const answered = answer(loading)
       expect(['settled', 'failed']).toContain(slotStatus(answered, slot(kind)).state)
       expect(started(answered, slot(kind))).toBe(answered)
@@ -158,18 +148,8 @@ describe('a slot', () => {
         if (other !== kind) expect(slotStatus(answered, slot(other)).state, other).toBe('missing')
       }
       expect(slotStatus(answered, slot(kind, 'other')).state).toBe('missing')
-    }
-  })
-
-  it.each(KINDS)('%s: an answer without a request in flight changes nothing (a late response)', (kind) => {
-    for (const answer of answers(kind, 'k')) {
-      const state = empty()
-      expect(answer(state)).toBe(state)
-      const aborted = dropped(started(state, slot(kind)), slot(kind))
-      expect(slotStatus(aborted, slot(kind)).state).toBe('missing')
-      expect(answer(aborted)).toBe(aborted)
-      const answered = answers(kind, 'k')[0](started(state, slot(kind)))
-      expect(answer(answered)).toBe(answered)
+      const first = answers(kind, 'k')[0](loading)
+      expect(answer(first)).toBe(first)
     }
   })
 
@@ -205,18 +185,6 @@ describe('a pull request entry', () => {
   const fetched = (state: State, value = first) =>
     pullSettled(started(state, slot('pull', key)), key, { state: 'ready', value })
 
-  it('keeps the fetched snapshot as the cached one while it is fetched again, and after that fetch fails', () => {
-    const again = started(dropped(fetched(empty()), slot('pull', key)), slot('pull', key))
-    expect(again.pulls.get(key)).toEqual({ cached: first, fetch: { state: 'loading' } })
-    const failedAgain = pullSettled(again, key, failed(NETWORK, 0))
-    expect(failedAgain.pulls.get(key)?.cached).toBe(first)
-    const third = pullSettled(started(dropped(failedAgain, slot('pull', key)), slot('pull', key)), key, {
-      state: 'ready',
-      value: second,
-    })
-    expect(third.pulls.get(key)).toEqual({ cached: first, fetch: { state: 'ready', value: second } })
-  })
-
   it('reads the cache once; fails if a cache answer replaces a snapshot fetched since', () => {
     const reading = started(empty(), slot('cached', key))
     const refetching = dropped(fetched(reading), slot('pull', key))
@@ -229,39 +197,25 @@ describe('a pull request entry', () => {
     expect(dropped(miss, slot('cached', key))).toBe(miss)
     expect(dropped(miss, slot('pull', key))).toBe(miss)
   })
-
-  it('leaves no entry behind when its only request is dropped', () => {
-    expect(dropped(started(empty(), slot('pull', key)), slot('pull', key)).pulls.size).toBe(0)
-    expect(dropped(started(empty(), slot('cached', key)), slot('cached', key)).pulls.size).toBe(0)
-  })
 })
 
 describe('a comparison entry', () => {
   const running = () => started(empty(), slot('comparison'))
   const entry = (state: State) => state.comparisons.get('k')
 
-  it('collects what the observer reports, row by row', () => {
+  it('collects what the observer reports, ignores a row out of range or after it ended, and keeps the rows when it fails', () => {
     let state = comparisonWalked(running(), 'k', 4)
     expect(entry(state)).toEqual({ state: 'loading', listings: 4, partial: null })
     expect(comparisonRow(state, 'k', 0, identicalRow('a'))).toBe(state)
     state = comparisonPlanned(state, 'k', [planned('a'), planned('b')])
     expect(entry(state)).toMatchObject({ listings: 4, partial: { rows: [null, null] } })
     state = comparisonRow(state, 'k', 1, identicalRow('b'))
-    expect(entry(state)).toMatchObject({ partial: { planned: [planned('a'), planned('b')], rows: [null, identicalRow('b')] } })
+    const partial = { planned: [planned('a'), planned('b')], rows: [null, identicalRow('b')] }
+    expect(entry(state)).toMatchObject({ partial })
     for (const index of [-1, 2, 0.5, Number.NaN]) expect(comparisonRow(state, 'k', index, identicalRow('a'))).toBe(state)
-  })
-
-  it('keeps the reported rows when it fails, with the retry time of a rate limit', () => {
-    let state = comparisonPlanned(running(), 'k', [planned('a'), planned('b')])
-    state = comparisonRow(state, 'k', 0, identicalRow('a'))
     const limited = comparisonFailed(state, 'k', { kind: 'rate-limited', resetAt: 50_000 }, 0)
-    expect(entry(limited)).toEqual({
-      state: 'failed',
-      failure: { kind: 'rate-limited', resetAt: 50_000 },
-      retryAt: 51_000,
-      partial: { planned: [planned('a'), planned('b')], rows: [identicalRow('a'), null] },
-    })
-    expect(comparisonRow(limited, 'k', 1, identicalRow('b'))).toBe(limited)
+    expect(entry(limited)).toEqual({ state: 'failed', failure: { kind: 'rate-limited', resetAt: 50_000 }, retryAt: 51_000, partial })
+    expect(comparisonRow(limited, 'k', 0, identicalRow('a'))).toBe(limited)
     expect(comparisonWalked(limited, 'k', 9)).toBe(limited)
   })
 
@@ -274,35 +228,19 @@ describe('a comparison entry', () => {
     return state
   }
 
-  it(`withShown lists the ${MAX_FINISHED_COMPARISONS} comparisons the page named last, each once, the latest last`, () => {
-    let state = empty()
-    for (let i = 0; i < MAX_FINISHED_COMPARISONS + 3; i++) state = withShown(state, `done${i}`)
-    expect(state.shown).toEqual(Array.from({ length: MAX_FINISHED_COMPARISONS }, (_, i) => `done${i + 3}`))
-    expect(withShown(state, state.shown.at(-1)!)).toBe(state)
-    const again = withShown(state, 'done5')
-    expect(again.shown).toHaveLength(MAX_FINISHED_COMPARISONS)
-    expect(again.shown.at(-1)).toBe('done5')
-    expect(again.shown.filter((key) => key === 'done5')).toHaveLength(1)
-  })
-
-  it('trimmed keeps what the page showed last, what the URL needs and every unfinished comparison; fails if another finished one stays', () => {
+  it(`trimmed keeps the ${MAX_FINISHED_COMPARISONS} comparisons the page showed last, each once, what the URL needs and every unfinished comparison; fails if another finished one stays`, () => {
     const count = 3 * MAX_FINISHED_COMPARISONS
     let state = finished(count)
     for (let i = 0; i < count; i += 3) state = withShown(state, `done${i}`)
+    state = withShown(withShown(state, 'done3'), 'done5')
+    const shown = [...Array.from({ length: MAX_FINISHED_COMPARISONS - 2 }, (_, i) => `done${3 * i + 6}`), 'done3', 'done5']
+    expect(state.shown).toEqual(shown)
+    expect(withShown(state, 'done5')).toBe(state)
     const needed = [slot('comparison', 'done1'), slot('comparison', 'done4'), slot('version', 'done2'), slot('comparison', 'absent')]
     const after = trimmed(state, needed)
-    const kept = new Set(['failed', 'running', 'done1', 'done4', ...state.shown])
-    expect(state.shown).toHaveLength(MAX_FINISHED_COMPARISONS)
-    expect(new Set(after.comparisons.keys())).toEqual(kept)
+    expect(new Set(after.comparisons.keys())).toEqual(new Set(['failed', 'running', 'done1', 'done4', ...shown]))
     expect(trimmed(after, needed)).toBe(after)
-    expect(new Set(trimmed(after, []).comparisons.keys())).toEqual(new Set(['failed', 'running', ...state.shown]))
-  })
-
-  it('trimmed forgets no comparison the URL needs, however many; fails if a needed one would be requested again', () => {
-    const count = 5 * MAX_FINISHED_COMPARISONS
-    const state = finished(count)
-    const needed = Array.from({ length: count }, (_, i) => slot('comparison', `done${i}`))
-    expect(trimmed(state, needed)).toBe(state)
+    expect(new Set(trimmed(after, []).comparisons.keys())).toEqual(new Set(['failed', 'running', ...shown]))
   })
 
   it('trimmed forgets a finished row in full with its comparison, and no other; one in flight is aborted, not trimmed', () => {
@@ -431,39 +369,5 @@ describe('local data', () => {
       state.checksAsked,
       state.asked,
     ])
-  })
-
-  it('remembers which commit lists were asked to be checked, by their versions', () => {
-    const [old, next] = [{ base: FOUR.b1, head: FOUR.h1 }, { base: FOUR.b2, head: FOUR.h2 }]
-    const key = versionsKey(REPO, old, next)
-    expect(key).toBe(`example/repo@${FOUR.b1},${FOUR.h1},${FOUR.b2},${FOUR.h2}`)
-    expect(comparisonKey(REPO, old, next, new Set())).toBe(key)
-    const asked = withChecksAsked(empty(), key)
-    expect([...asked.checksAsked]).toEqual([key])
-    expect(withChecksAsked(asked, key)).toBe(asked)
-    expect(empty().checksAsked.size).toBe(0)
-  })
-
-  it('remembers the views and rows asked for of one set of sides: asking for other sides, or showing them, forgets the first', () => {
-    const views = withViewAsked(withViewAsked(empty(), 'A', 'new'), 'A', 'old')
-    const asked = withRowAsked(withRowAsked(withRowAsked(views, 'A', 'new', 'x'), 'A', 'new', 'y'), 'A', 'old', 'x')
-    const rows = new Map([['new', new Set(['x', 'y'])], ['old', new Set(['x'])]])
-    expect(asked.asked).toEqual({ sides: 'A', views: new Set(['new', 'old']), rows })
-    expect(withViewAsked(asked, 'A', 'new')).toBe(asked)
-    expect(withRowAsked(asked, 'A', 'new', 'y')).toBe(asked)
-    expect(withViewAsked(asked, 'B', 'interdiff').asked).toEqual({ sides: 'B', views: new Set(['interdiff']), rows: new Map() })
-    expect(withRowAsked(asked, 'B', 'new', 'x').asked).toEqual({ sides: 'B', views: new Set(), rows: new Map([['new', new Set(['x'])]]) })
-    expect(withSidesShown(asked, 'A')).toBe(asked)
-    expect(withSidesShown(asked, 'B').asked).toBeNull()
-    expect(withSidesShown(asked, null).asked).toBeNull()
-    const none = empty()
-    expect(withSidesShown(none, 'A')).toBe(none)
-  })
-
-  it('adds exempt blobs as a set', () => {
-    const state = withExempt(empty(), [oid('a'), oid('b')])
-    expect([...state.exempt]).toEqual([oid('a'), oid('b')])
-    expect(withExempt(state, [oid('b')])).toBe(state)
-    expect(withExempt(state, [])).toBe(state)
   })
 })

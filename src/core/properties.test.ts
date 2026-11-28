@@ -288,13 +288,6 @@ describe('for one generated file with repeated lines', () => {
     expect(seen.other).toBeGreaterThan(20)
   })
 
-  it('every number names that exact text in the file at the commit it names', async () => {
-    for (const c of cases) {
-      const { repo, comparison } = await run(c)
-      expect(badLineRefs(repo, comparison), `round ${c.round}`).toEqual([])
-    }
-  })
-
   it('an added line is marked upstream’s only inside a conflict, and only if upstream’s text for that conflict holds the line', async () => {
     let marked = 0
     for (const c of cases) {
@@ -314,7 +307,7 @@ describe('for one generated file with repeated lines', () => {
     expect(marked).toBeGreaterThan(50)
   })
 
-  it('the row in full is the row with every line of E and H2 in one hunk: cut to three lines of context it is the row, and every number is real', async () => {
+  it('the row in full is the row with every line of E and H2 in one hunk: cut to three lines of context it is the row, and every number of either names that exact text in the file at the commit it names', async () => {
     let widened = 0
     for (const c of cases) {
       const { repo, commits, comparison } = await run(c)
@@ -736,14 +729,7 @@ describe('for generated trees with files of every kind and rename hints', () => 
     for (const count of Object.values(seen)) expect(count).toBeGreaterThan(10)
   })
 
-  it('every number names that exact text in the file at the commit and path it names', async () => {
-    for (const c of cases) {
-      const { repo, comparison } = await run(c)
-      expect(badLineRefs(repo, comparison), `round ${c.round}`).toEqual([])
-    }
-  })
-
-  it('the row in full of every kind of row is the row with every line in one hunk, and its numbers are real', async () => {
+  it('the row in full of every kind of row is the row with every line in one hunk, and every number of either names that exact text in the file at the commit and path it names', async () => {
     let widened = 0
     for (const c of cases) {
       const { repo, commits, comparison } = await run(c)

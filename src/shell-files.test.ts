@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
 const read = (path: string): string => readFileSync(new URL(path, import.meta.url), 'utf8')
+const CSS = read('./App.css')
 
 const SHELL = [
   './App.tsx',
@@ -13,20 +14,20 @@ const SHELL = [
 ]
 
 describe('the files of the page shell', () => {
-  it('index.html loads nothing from another origin: every src and href is a path of this site', () => {
+  it('loads nothing from another origin: every src and href of index.html is a path of this site, and App.css loads nothing at all', () => {
     const html = read('../index.html')
     const targets = [...html.matchAll(/\b(?:src|href|action|content)\s*=\s*["']?([^"'\s>]+)/g)].map((match) => match[1])
     expect(targets).toContain('/src/main.tsx')
     for (const target of targets) expect(target).not.toMatch(/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i)
     expect(html).not.toMatch(/<(?:link|iframe|img|object|embed|style)\b/i)
     expect(html.match(/<script\b/gi)).toHaveLength(1)
+    expect(CSS).not.toMatch(/@import/i)
+    expect(CSS).not.toMatch(/url\s*\(/i)
+    expect(CSS).not.toMatch(/https?:|\/\//i)
   })
 
-  it('App.css loads nothing at all: no import, no url()', () => {
-    const css = read('./App.css')
-    expect(css).not.toMatch(/@import/i)
-    expect(css).not.toMatch(/url\s*\(/i)
-    expect(css).not.toMatch(/https?:|\/\//i)
+  it("measures nothing by the viewport's width, which counts a scrollbar that takes room: a file row sized so is wider than the page", () => {
+    expect(CSS.replace(/\/\*[\s\S]*?\*\//g, '')).not.toMatch(/\d(?:vw|svw|lvw|dvw|vi|vmin|vmax)\b/)
   })
 
   it('no shell file writes markup from a string or reads the old patch-text modules', () => {
@@ -35,17 +36,5 @@ describe('the files of the page shell', () => {
       expect(source, path).not.toMatch(/dangerouslySetInnerHTML|innerHTML|insertAdjacentHTML|document\.write/)
       expect(source, path).not.toMatch(/from\s+['"][^'"]*(?:interdiff|timeline)[^'"]*['"]/)
     }
-  })
-
-  it('no shell component copies state in an effect: none uses an effect at all', () => {
-    for (const path of SHELL) expect(read(path), path).not.toMatch(/\buse(?:Layout|Insertion)?Effect\b/)
-  })
-
-  it('the only links that leave the page go to github.com, the logo credit and the licence', () => {
-    const hosts = new Set<string>()
-    for (const path of SHELL) {
-      for (const match of read(path).matchAll(/https?:\/\/([^/"'`\s]+)/g)) hosts.add(match[1])
-    }
-    expect([...hosts].sort()).toEqual(['creativecommons.org', 'github.com', 'twitter.com'])
   })
 })

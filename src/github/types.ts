@@ -322,13 +322,3 @@ export interface GitHub {
   /// after the token has changed or gone, whichever tab changed it.
   forget(): Promise<void>
 }
-
-/// What `src/github/index.ts` exports by these names.
-export interface GitHubModule {
-  createGitHub(options: GitHubOptions): GitHub
-  /// IndexedDB. Opens on first use. If it cannot open, the store keeps its
-  /// values in memory for the life of the page, as `createMemoryStore` does.
-  createIdbStore(databaseName?: string): CacheStore
-  /// The in-memory twin, for tests. Copies values in and out with `structuredClone`.
-  createMemoryStore(): CacheStore
-}

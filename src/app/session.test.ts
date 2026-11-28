@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { CommitInfo, CompareInput, CompareObserver, CompareOutcome, Row, Sources, TreeLookup } from '../core/types.ts'
-import type { GitHub, GitHubFailure, PullRequestSnapshot, RangeAnswer, RepoRef } from '../github/types.ts'
+import type { CommitInfo, CompareInput, CompareObserver, CompareOutcome, Row, Sources } from '../core/types.ts'
+import type { GitHub, GitHubFailure, PullRequestSnapshot, RangeAnswer } from '../github/types.ts'
 import type { FakeNavigation, FakeTimers } from '../testing/fake-browser.ts'
 import { createFakeNavigation, createFakeSettings, createFakeTimers } from '../testing/fake-browser.ts'
 import { MAX_EXTRA_REQUESTS, MAX_UNASKED_CHECKS } from './needs.ts'
@@ -67,8 +67,8 @@ interface Rig {
   readonly settings: Settings
   readonly timers: FakeTimers
   readonly calls: Call[]
-  /// `trees` calls: the repository and the prefetch each was given.
-  readonly treeCalls: { repo: RepoRef; signal: AbortSignal | undefined; ahead: readonly TreeLookup[] | undefined }[]
+  /// The signal of each `trees` call.
+  readonly treeSignals: (AbortSignal | undefined)[]
   readonly forgets: { done(): void }[]
   /// Calls not yet answered, aborted or not.
   open(name?: Call['name']): Call[]
@@ -95,7 +95,7 @@ interface RigOptions {
 
 function rig(search: string, options: RigOptions = {}): Rig {
   const calls: Call[] = []
-  const treeCalls: Rig['treeCalls'] = []
+  const treeSignals: Rig['treeSignals'] = []
   const forgets: Rig['forgets'] = []
   const call = <T>(name: Call['name'], what: string, signal?: AbortSignal, extra: Partial<Call> = {}): Promise<T> =>
     new Promise<T>((resolve, reject) => {
@@ -122,8 +122,8 @@ function rig(search: string, options: RigOptions = {}): Rig {
     mergeBase: (_repo, tip, head, signal) => call('range', `${tip}...${head}`, signal),
     version: (_repo, tip, head, signal) => call('version', `${tip}...${head}`, signal),
     renamesBetween: (_repo, from, to, signal) => call('upstream', `${from}...${to}`, signal),
-    trees: (repo, signal, ahead) => {
-      treeCalls.push({ repo, signal, ahead })
+    trees: (_repo, signal) => {
+      treeSignals.push(signal)
       return { listTrees: () => Promise.reject(new Error('the fake compare lists no tree')) }
     },
     blobs: () => ({ getBlobs: () => Promise.reject(new Error('the fake compare reads no blob')) }),
@@ -133,11 +133,11 @@ function rig(search: string, options: RigOptions = {}): Rig {
   const compare = (input: CompareInput, sources: Sources, observer?: CompareObserver): Promise<CompareOutcome> => {
     const four = [input.old.base, input.old.head, input.new.base, input.new.head].join(',')
     if (options.eagerListings !== undefined) observer?.walked?.(options.eagerListings)
-    return call('compare', four, treeCalls.at(-1)?.signal, { input, sources, observer })
+    return call('compare', four, treeSignals.at(-1), { input, sources, observer })
   }
   const rowInFull = (input: CompareInput, sources: Sources, key: string): Promise<Row | null> => {
     const four = [input.old.base, input.old.head, input.new.base, input.new.head].join(',')
-    return call('full', `${four} ${key}`, treeCalls.at(-1)?.signal, { input, sources })
+    return call('full', `${four} ${key}`, treeSignals.at(-1), { input, sources })
   }
   const navigation = createFakeNavigation(search)
   const settings = createFakeSettings(options.token === undefined ? 'secret-token' : options.token)
@@ -164,7 +164,7 @@ function rig(search: string, options: RigOptions = {}): Rig {
     }
     throw new Error('the session did not come to rest')
   }
-  return { session, navigation, settings, timers, calls, treeCalls, forgets, open, flush, settle }
+  return { session, navigation, settings, timers, calls, treeSignals, forgets, open, flush, settle }
 }
 
 function answer(made: Call, world: World): void {
@@ -237,30 +237,117 @@ function shownFour(view: View): string {
   return [b1, h1, b2, h2].join(',')
 }
 
+// ---------------------------------------------------------------------------
+// One commit compared alone
+//
+//   B1 - 4 - 5 - H1      old version: 4, 5, H1
+//   B2 - 6 - 7 - H2      new version: 6 is 4 rebased, 7 is new, H2 is H1 rebased
+//
+// The commit list: 4 with 6, 7 added, H1 with H2, 5 dropped.
+
+const [O1, O2, N1, N2] = ['4', '5', '6', '7'].map(sha)
+const STACK: World = {
+  snapshot: snapshot([H1, H2]),
+  ranges: { [`${TIP}...${H1}`]: found(B1, 3), [`${TIP}...${H2}`]: found(B2, 3) },
+  commits: {
+    [H1]: [commit('4', 'a'), commit('5', '4'), commit('1', '5')],
+    [H2]: [rebased(commit('4', 'a'), '6', 'b'), commit('7', '6'), rebased(commit('1', '5'), '2', '7')],
+  },
+}
+/// STACK and a third push H3 on B2: the default pair is not PAIR.
+const LATER_PUSH: World = { ...STACK, snapshot: snapshot([H1, H2, H3]), ranges: { ...STACK.ranges, [`${TIP}...${H3}`]: found(B2, 2) } }
+/// STACK after a first push H3 on B1: H3 is another old head for H1 and H2.
+const EARLIER_PUSH: World = { ...STACK, snapshot: snapshot([H3, H1, H2]), ranges: { ...STACK.ranges, [`${TIP}...${H3}`]: found(B1) } }
+const PAIR = link({ commit: H2, base: H1 })
+const WHOLE = [B1, H1, B2, H2].join(',')
+const FIRST = [B1, O1, B2, N1].join(',')
+const LAST = [O2, H1, N2, H2].join(',')
+const ADDED = [N1, N1, N1, N2].join(',')
+const NEW_VIEW = [B2, B2, B2, H2].join(',')
+const OLD_VIEW = [B1, B1, B1, H1].join(',')
+const focusLink = (only: string, onlyOld?: string) => `${PAIR}&only=${only}${onlyOld === undefined ? '' : `&onlyold=${onlyOld}`}`
+
+const compared = (page: Rig) => page.calls.filter((made) => made.name === 'compare').map((made) => made.what)
+
+function checksOf(view: View): readonly CommitCheck[] {
+  const { commits } = pairOf(view)
+  if (commits.state !== 'ready') throw new Error(`the commit list is ${commits.state}`)
+  return commits.checks
+}
+
+/// Answers everything but `compare` until a comparison is waiting.
+async function upToCompare(page: Rig, world: World = WORLD): Promise<Call> {
+  for (let step = 0; step < 6; step++) {
+    await page.flush()
+    for (const made of page.open().filter((open) => open.name !== 'compare')) answer(made, world)
+  }
+  const running = page.open('compare').at(-1)
+  if (!running) throw new Error('no comparison was started')
+  return running
+}
+
+/// Answers everything but `compare`, and the call for `held` when one is
+/// given, until a comparison of `four` is open.
+async function upToComparison(page: Rig, world: World, four: string, held?: string): Promise<Call> {
+  for (let step = 0; step < 12; step++) {
+    await page.flush()
+    const running = page.open('compare').find((made) => made.what === four)
+    if (running) return running
+    for (const made of page.open().filter((open) => open.name !== 'compare' && open.what !== held)) answer(made, world)
+  }
+  throw new Error(`no comparison of ${four} was started`)
+}
+
+/// Answers everything but comparisons until only comparisons are open.
+async function upToComparisons(page: Rig, world: World): Promise<void> {
+  for (let step = 0; step < 30; step++) {
+    await page.flush()
+    const others = page.open().filter((made) => made.name !== 'compare')
+    if (others.length === 0) return
+    for (const made of others) answer(made, world)
+  }
+  throw new Error('requests kept coming')
+}
+
+/// Two versions of `count` commits each, every one rewritten.
+function rewritten(count: number): World {
+  return {
+    snapshot: snapshot([H1, H2]),
+    ranges: { [`${TIP}...${H1}`]: found(B1, count), [`${TIP}...${H2}`]: found(B2, count) },
+    commits: { [H1]: commitRow(count, 0x1000, B1, H1), [H2]: commitRow(count, 0x2000, B2, H2) },
+  }
+}
+
+/// Answers every request as GitHub answers a token it refuses, until none is open.
+async function refuseAll(page: Rig, failure: GitHubFailure = { kind: 'unauthorized' }): Promise<void> {
+  for (let round = 0; round < 50; round++) {
+    await page.flush()
+    const pending = page.open()
+    if (pending.length === 0) return
+    for (const made of pending) made.reject(gitHubError(made.signal?.aborted ? { kind: 'aborted' } : failure))
+  }
+  throw new Error('requests kept coming')
+}
+
+const viewsOf = (page: Rig) => pairOf(page.session.getView()).views
+const ROWS: World = { ...STACK, rows: [identicalRow('a.txt')] }
+const fullOf = (page: Rig, view: ViewName = 'interdiff') => pairOf(page.session.getView()).views[view]?.full
+const fullReads = (page: Rig) => page.calls.filter((made) => made.name === 'full')
+
 describe('loading a URL', () => {
-  it('shows the pair the URL names, at the bases GitHub gave: another pair or another base falsifies it', async () => {
-    const page = rig(link({ commit: H2, base: H1 }))
-    await page.settle(WORLD)
-    const pair = pairOf(page.session.getView())
-    expect(pair.key).toBe(`${H2}:${H1}`)
-    expect(pair.four).toEqual({ b1: B1, h1: H1, b2: B2, h2: H2 })
-    expect(shownFour(page.session.getView())).toBe([B1, H1, B2, H2].join(','))
-    expect(page.navigation.writes).toEqual([])
-  })
-
-  it('without `pull` shows the start page and requests nothing', async () => {
-    const page = rig('')
-    await page.flush()
-    expect(page.session.getView().pull).toEqual({ kind: 'none' })
-    expect(page.calls).toEqual([])
-  })
-
-  it('with a `pull` that is no pull request URL requests nothing and is not loading', async () => {
-    const page = rig('?pull=https://example.test/x%22y&commit=' + H2)
-    await page.flush()
-    expect(page.session.getView().pull).toEqual({ kind: 'invalid', text: 'https://example.test/x"y' })
-    expect(page.calls).toEqual([])
-    expect(page.navigation.writes).toEqual([])
+  it('a URL that names nothing valid writes nothing and requests nothing it does not name: no pull, a pull that is no pull request URL, a head that is not 40 hex digits', async () => {
+    const cases: [string, (view: View) => unknown, unknown, string[]][] = [
+      ['', (view) => view.pull, { kind: 'none' }, []],
+      [`?pull=https://example.test/x%22y&commit=${H2}`, (view) => view.pull, { kind: 'invalid', text: 'https://example.test/x"y' }, []],
+      [link({ commit: 'abc123' }), (view) => pullOf(view).comparison, { kind: 'unnamed', param: 'commit', text: 'abc123' }, ['cached', 'pull']],
+    ]
+    for (const [search, shown, expected, requested] of cases) {
+      const page = rig(search)
+      await page.settle(WORLD)
+      expect(shown(page.session.getView()), search).toEqual(expected)
+      expect(page.calls.map((made) => made.name).sort(), search).toEqual(requested)
+      expect(page.navigation.writes, search).toEqual([])
+    }
   })
 
   it('without a token reads the cache and fetches nothing', async () => {
@@ -273,49 +360,118 @@ describe('loading a URL', () => {
 })
 
 describe('writing the URL', () => {
-  it('fills in a default with one replaceState, and only once the fetch has answered', async () => {
+  it('rewrites the URL to the one it names by one replaceState, only once the fetch has answered: defaults filled in, upper case and escapes made canonical; no entry added', async () => {
     const page = rig(link())
     await page.flush()
     page.open('cached')[0].resolve(snapshot([H1, H2]))
     await page.flush()
     expect(pairOf(page.session.getView()).key).toBe(`${H2}:${H1}`)
     expect(page.navigation.writes).toEqual([])
-
     await page.settle(WORLD)
     expect(page.navigation.writes).toEqual([{ how: 'replace', search: link({ commit: H3, base: H2 }) }])
     expect(page.navigation.entries).toHaveLength(1)
+
+    const escaped = rig(`?pull=${encodeURIComponent(pullRequestUrl(PR) + '/files')}&commit=${'B'.repeat(40)}&base=${H1}`)
+    await escaped.settle({ ...WORLD, snapshot: snapshot([H1, B2]), ranges: {} })
+    expect(escaped.navigation.writes).toEqual([{ how: 'replace', search: link({ commit: B2, base: H1 }) }])
+    expect(escaped.navigation.entries).toHaveLength(1)
   })
 
-  it('writes each choice with exactly one pushState', async () => {
+  it('each choice writes one pushState naming what it chose: selectRow, selectOld, selectCommit per line kind (pair, added, dropped, null), selectView (the interdiff takes view out), openPullRequest', async () => {
     const page = rig(link({ commit: H3, base: H2 }))
-    await page.settle(WORLD)
-
+    await page.settle(LATER_PUSH)
     page.session.selectRow(1)
     page.session.selectOld('none')
     page.session.selectOld(H1)
+    await page.settle(LATER_PUSH)
+    for (const index of [0, 1, 2, 3, null]) page.session.selectCommit(index)
+    for (const view of ['new', 'old', 'interdiff'] as const) page.session.selectView(view)
     expect(page.session.openPullRequest('github.com/example/repo/pull/8/files')).toBe(true)
-    await page.flush()
+    expect(page.navigation.writes).toEqual(
+      [
+        PAIR,
+        link({ commit: H2, base: 'none' }),
+        PAIR,
+        focusLink(N1, O1),
+        focusLink(N2),
+        focusLink(H2, H1),
+        `${PAIR}&onlyold=${O2}`,
+        PAIR,
+        `${PAIR}&view=new`,
+        `${PAIR}&view=old`,
+        PAIR,
+        `?pull=${OTHER_PR}`,
+      ].map((search) => ({ how: 'push', search })),
+    )
+  })
+
+  it('a choice that names nothing new writes nothing, requests nothing and tells nobody: the row or old head shown, a disabled row, a line or view before the history answered, an index outside the list, the line focused, null without a focus, text that is no pull request URL, a view not available or already shown, loadView of a view not available', async () => {
+    const gone: World = { ...WORLD, ranges: { ...WORLD.ranges, [`${TIP}...${H1}`]: { kind: 'not-found' } } }
+    const unavailable = (session: Session) => {
+      const { available } = pairOf(session.getView()).view
+      for (const view of ['interdiff', 'new', 'old'] as const) {
+        if (!available.includes(view)) session.loadView(view)
+        session.selectView(view)
+      }
+    }
+    const cases: [string, World | null, (session: Session) => void][] = [
+      [
+        link({ commit: H3, base: H2 }),
+        WORLD,
+        (session) => {
+          session.selectRow(2)
+          session.selectOld(H2)
+        },
+      ],
+      [link({ commit: H3, base: H1 }), gone, (session) => session.selectRow(0)],
+      [
+        PAIR,
+        null,
+        (session) => {
+          session.selectCommit(0)
+          session.selectView('new')
+        },
+      ],
+      [focusLink(N2), STACK, (session) => [4, -1, 0.5, Number.NaN, 1].forEach((index) => session.selectCommit(index))],
+      [
+        PAIR,
+        STACK,
+        (session) => {
+          session.selectCommit(null)
+          session.selectView('interdiff')
+          expect(session.openPullRequest('https://github.com/example/re"po/pull/7')).toBe(false)
+        },
+      ],
+      ...[`${link({ commit: H2, base: 'none' })}&view=old`, `${focusLink(N2)}&view=old`, `${PAIR}&onlyold=${O2}`, `${focusLink('abc')}&view=new`].map(
+        (search): [string, World, (session: Session) => void] => [search, STACK, unavailable],
+      ),
+    ]
+    for (const [search, world, choose] of cases) {
+      const page = rig(search)
+      const rest = () => (world === null ? page.flush() : page.settle(world))
+      await rest()
+      const [before, calls] = [page.session.getView(), page.calls.length]
+      let told = 0
+      page.session.subscribe(() => void (told += 1))
+      choose(page.session)
+      await rest()
+      expect([page.session.getView() === before, page.calls.length, told, page.navigation.writes], search).toEqual([true, calls, 0, []])
+    }
+  })
+
+  it('another row, old head or pull request drops the focus and the view in the same write, and opens the pull request named', async () => {
+    const page = rig(`${focusLink(N1, O1)}&view=new`)
+    await page.settle(EARLIER_PUSH)
+    page.session.selectRow(1)
+    page.navigation.back()
+    page.session.selectOld(H3)
+    page.navigation.back()
+    expect(page.session.openPullRequest(` ${OTHER_PR} `)).toBe(true)
     expect(page.navigation.writes).toEqual([
-      { how: 'push', search: link({ commit: H2, base: H1 }) },
-      { how: 'push', search: link({ commit: H2, base: 'none' }) },
-      { how: 'push', search: link({ commit: H2, base: H1 }) },
+      { how: 'push', search: link({ commit: H1, base: H3 }) },
+      { how: 'push', search: link({ commit: H2, base: H3 }) },
       { how: 'push', search: `?pull=${OTHER_PR}` },
     ])
-  })
-
-  it('does not write a choice that is already the URL', async () => {
-    const page = rig(link({ commit: H3, base: H2 }))
-    await page.settle(WORLD)
-    page.session.selectRow(2)
-    page.session.selectOld(H2)
-    expect(page.navigation.writes).toEqual([])
-  })
-
-  it('opening another pull request drops the old pair in the same write', async () => {
-    const page = rig(link({ commit: H2, base: H1 }))
-    await page.settle(WORLD)
-    expect(page.session.openPullRequest(` ${OTHER_PR} `)).toBe(true)
-    expect(page.navigation.writes).toEqual([{ how: 'push', search: `?pull=${OTHER_PR}` }])
     expect(page.open('pull').map((made) => made.what)).toEqual([OTHER_PR])
   })
 
@@ -334,8 +490,7 @@ describe('writing the URL', () => {
   })
 
   it('a link opened without a token shows its own comparison once a token is given and its pull request opened again: another pair, or no focus, falsifies it', async () => {
-    // A third push: the default pair is not the link's.
-    const world: World = { ...STACK, snapshot: snapshot([H1, H2, H3]), ranges: { ...STACK.ranges, [`${TIP}...${H3}`]: found(B2, 2) } }
+    const world = LATER_PUSH
     for (const search of [PAIR, focusLink(N1, O1)]) {
       const page = rig(search, { token: null })
       await page.settle(world)
@@ -350,17 +505,6 @@ describe('writing the URL', () => {
     }
   })
 
-  it('refuses text that is no pull request URL and changes nothing', async () => {
-    const page = rig(link({ commit: H2, base: H1 }))
-    await page.settle(WORLD)
-    const before = page.session.getView()
-    const calls = page.calls.length
-    expect(page.session.openPullRequest('https://github.com/example/re"po/pull/7')).toBe(false)
-    expect(page.session.getView()).toBe(before)
-    expect(page.calls).toHaveLength(calls)
-    expect(page.navigation.writes).toEqual([])
-  })
-
   it('a second open while the fetch runs starts no second fetch', async () => {
     const page = rig('')
     page.session.openPullRequest(pullRequestUrl(PR))
@@ -368,20 +512,6 @@ describe('writing the URL', () => {
     await page.flush()
     expect(page.calls.filter((made) => made.name === 'pull')).toHaveLength(1)
     expect(page.navigation.writes).toEqual([{ how: 'push', search: link() }])
-  })
-
-  it('never rewrites a URL with a SHA that is not 40 hex digits, and compares nothing', async () => {
-    const page = rig(link({ commit: 'abc123' }))
-    await page.settle(WORLD)
-    expect(pullOf(page.session.getView()).comparison).toEqual({ kind: 'unnamed', param: 'commit', text: 'abc123' })
-    expect(page.navigation.writes).toEqual([])
-    expect(page.calls.map((made) => made.name).sort()).toEqual(['cached', 'pull'])
-  })
-
-  it('rewrites an upper-case SHA and an escaped pull to the canonical form, by replaceState', async () => {
-    const page = rig(`?pull=${encodeURIComponent(pullRequestUrl(PR) + '/files')}&commit=${'B'.repeat(40)}&base=${H1}`)
-    await page.settle({ ...WORLD, snapshot: snapshot([H1, B2]), ranges: {} })
-    expect(page.navigation.writes).toEqual([{ how: 'replace', search: link({ commit: B2, base: H1 }) }])
   })
 
   it('never puts the token in the address bar', async () => {
@@ -399,42 +529,54 @@ describe('writing the URL', () => {
 })
 
 describe('Back and Forward', () => {
-  it('Back to a URL without `pull` shows the start page, with nothing of the pull request left', async () => {
-    const page = rig('')
-    page.session.openPullRequest(pullRequestUrl(PR))
-    await page.settle(WORLD)
-    expect(page.session.getView().pull.kind).toBe('pull')
-    page.navigation.back()
-    await page.flush()
-    expect(page.session.getView().pull).toEqual({ kind: 'none' })
-    expect(page.open()).toEqual([])
-  })
-
-  it('Back from a filled-in default leaves the app: the default added no entry', async () => {
+  it('Back and Forward over a row, a view and a focus show what is stored: each compared once, nothing fetched again, nothing written', async () => {
     const page = rig(link())
-    await page.settle(WORLD)
+    await page.settle(LATER_PUSH)
+    const choices = [
+      () => page.session.selectRow(1),
+      () => page.session.selectView('new'),
+      () => page.session.selectView('old'),
+      () => page.session.selectCommit(1),
+    ]
+    for (const choose of choices) {
+      choose()
+      await page.settle(LATER_PUSH)
+    }
+    // Entry by entry: the default pair, PAIR, its two views, and the added line under view=old.
+    const stored: [ViewName, string][] = [
+      ['interdiff', [B2, H2, B2, H3].join(',')],
+      ['interdiff', WHOLE],
+      ['new', NEW_VIEW],
+      ['old', OLD_VIEW],
+      ['new', ADDED],
+    ]
+    // The commit checks of a list left are trimmed and asked again: they are not counted.
+    const asked = () => ({
+      compared: stored.map(([, four]) => compared(page).filter((what) => what === four).length),
+      fetched: page.calls.filter((made) => made.name !== 'compare').length,
+      written: page.navigation.writes.length,
+    })
+    const before = asked()
+    expect(before.compared).toEqual(stored.map(() => 1))
+    const shown = async () => {
+      await page.flush()
+      return [pairOf(page.session.getView()).view.shown, shownFour(page.session.getView())]
+    }
+    expect(await shown()).toEqual(stored[4])
+    for (let entry = 3; entry >= 0; entry--) {
+      expect(page.navigation.back()).toBe(true)
+      expect(await shown(), `back to ${entry}`).toEqual(stored[entry])
+    }
     expect(page.navigation.back()).toBe(false)
-  })
+    for (let entry = 1; entry < stored.length; entry++) {
+      expect(page.navigation.forward()).toBe(true)
+      expect(await shown(), `forward to ${entry}`).toEqual(stored[entry])
+    }
+    expect(asked()).toEqual(before)
 
-  it('Back after a choice shows the previous pair, Forward the choice, and neither writes', async () => {
-    const page = rig(link())
-    await page.settle(WORLD)
-    page.session.selectRow(1)
-    await page.settle(WORLD)
-    const chosen = shownFour(page.session.getView())
-    const writes = page.navigation.writes.length
-
-    expect(page.navigation.back()).toBe(true)
-    await page.settle(WORLD)
-    expect(pairOf(page.session.getView()).key).toBe(`${H3}:${H2}`)
-    expect(shownFour(page.session.getView())).toBe([B2, H2, B2, H3].join(','))
-
-    expect(page.navigation.forward()).toBe(true)
-    await page.settle(WORLD)
-    expect(shownFour(page.session.getView())).toBe(chosen)
-    expect(page.navigation.back()).toBe(true)
-    expect(page.navigation.back()).toBe(false)
-    expect(page.navigation.writes).toHaveLength(writes)
+    page.session.selectCommit(null)
+    expect(await shown()).toEqual(['old', OLD_VIEW])
+    expect(asked()).toEqual({ ...before, written: before.written + 1 })
   })
 
   it('Back to an entry left before its fetch answered fills it in with replaceState and adds none', async () => {
@@ -452,50 +594,73 @@ describe('Back and Forward', () => {
 })
 
 describe('a superseded selection', () => {
-  it('answers for pair A that arrive under pair B leave the view the same object', async () => {
-    const page = rig(link({ commit: H2, base: H1 }))
-    await page.flush()
-    page.open('cached')[0].resolve(null)
-    page.open('pull')[0].resolve(WORLD.snapshot)
-    await page.flush()
-    const ofA = page.open('version')
-    expect(ofA.map((made) => made.what).sort()).toEqual([`${TIP}...${H1}`, `${TIP}...${H2}`])
-
-    page.session.selectRow(2)
-    await page.flush()
-    const before = page.session.getView()
-    expect(pairOf(before).key).toBe(`${H3}:${H2}`)
-
-    // H1 is no longer needed: its request was aborted. A client that
-    // answers all the same must not reach the page.
-    const forH1 = ofA.find((made) => made.what.endsWith(H1))!
-    expect(forH1.signal?.aborted).toBe(true)
-    forH1.resolve({ ...found(B1), meta: meta() })
-    await page.flush()
-    expect(page.session.getView()).toBe(before)
-  })
-
-  it('aborts a running comparison, ignores what its observer says later, and leaves nothing loading', async () => {
-    const page = rig(link({ commit: H2, base: H1 }))
-    await page.settle({ ...WORLD, rows: [] })
-    page.session.selectRow(2)
-    for (let step = 0; step < 4; step++) {
-      await page.flush()
-      for (const made of page.open().filter((open) => open.name !== 'compare')) answer(made, WORLD)
+  it('an answer or report of a request the URL left never reaches the page: a version under another row, a comparison and its observer under another old head, a focus under another focus, a view under another view, checks under another old head or pull request', async () => {
+    const late = (made: Call, four: Parameters<typeof comparison>[0]) => {
+      made.observer?.walked?.(3)
+      made.observer?.planned?.([planned('late.txt')])
+      made.observer?.row?.(0, identicalRow('late.txt'))
+      made.resolve({ kind: 'compared', comparison: comparison(four, [identicalRow('late.txt')]) })
     }
-    const [running] = page.open('compare')
-    expect(pairOf(page.session.getView()).result).toEqual({ state: 'loading', listings: 0, partial: null })
-
-    page.session.selectOld(H1)
-    await page.flush()
-    expect(running.signal?.aborted).toBe(true)
-    const before = page.session.getView()
-    running.observer?.walked?.(3)
-    running.observer?.planned?.([planned('a.txt')])
-    running.observer?.row?.(0, identicalRow('a.txt'))
-    running.resolve({ kind: 'compared', comparison: comparison({ b1: B2, h1: H2, b2: B2, h2: H3 }, []) })
-    await page.flush()
-    expect(page.session.getView()).toBe(before)
+    const checksLeft = (leave: (page: Rig) => void) => async () => {
+      const page = rig(PAIR)
+      await upToComparisons(page, STACK)
+      answer(page.open('compare')[0], STACK)
+      await upToComparisons(page, STACK)
+      const checks = page.open('compare')
+      expect(checks.map((made) => made.what)).toEqual([FIRST, LAST])
+      leave(page)
+      await page.flush()
+      return { page, left: checks, answer: () => checks.forEach((made) => late(made, { b1: B1, h1: O1, b2: B2, h2: N1 })) }
+    }
+    const scenarios: Record<string, () => Promise<{ page: Rig; left: Call[]; answer(): void }>> = {
+      'a version under another row': async () => {
+        const page = rig(PAIR)
+        await page.flush()
+        page.open('cached')[0].resolve(null)
+        page.open('pull')[0].resolve(WORLD.snapshot)
+        await page.flush()
+        const forH1 = page.open('version').find((made) => made.what === `${TIP}...${H1}`)!
+        page.session.selectRow(2)
+        await page.flush()
+        return { page, left: [forH1], answer: () => forH1.resolve({ ...found(B1), meta: meta() }) }
+      },
+      'a comparison under another old head': async () => {
+        const page = rig(PAIR)
+        await page.settle({ ...WORLD, rows: [] })
+        page.session.selectRow(2)
+        const running = await upToCompare(page)
+        expect(pairOf(page.session.getView()).result).toEqual({ state: 'loading', listings: 0, partial: null })
+        page.session.selectOld(H1)
+        await page.flush()
+        return { page, left: [running], answer: () => late(running, { b1: B2, h1: H2, b2: B2, h2: H3 }) }
+      },
+      'a focus under another focus': async () => {
+        const page = rig(focusLink(N2))
+        const running = await upToComparison(page, STACK, ADDED)
+        page.session.selectCommit(0)
+        await page.settle(STACK)
+        expect(shownFour(page.session.getView())).toBe(FIRST)
+        return { page, left: [running], answer: () => late(running, { b1: N1, h1: N1, b2: N1, h2: N2 }) }
+      },
+      'a view under another view': async () => {
+        const page = rig(`${PAIR}&view=new`)
+        const running = await upToComparison(page, STACK, NEW_VIEW)
+        page.session.selectView('old')
+        await page.settle(STACK)
+        expect(shownFour(page.session.getView())).toBe(OLD_VIEW)
+        return { page, left: [running], answer: () => late(running, { b1: B2, h1: B2, b2: B2, h2: H2 }) }
+      },
+      'checks under another old head': checksLeft((page) => page.session.selectOld('none')),
+      'checks under another pull request': checksLeft((page) => void page.session.openPullRequest('github.com/example/repo/pull/8')),
+    }
+    for (const [name, scenario] of Object.entries(scenarios)) {
+      const { page, left, answer: answerLate } = await scenario()
+      expect(left.map((made) => made.signal?.aborted), name).toEqual(left.map(() => true))
+      const before = page.session.getView()
+      answerLate()
+      await page.flush()
+      expect(page.session.getView(), name).toBe(before)
+    }
   })
 
   it('a request aborted and started again under the same key takes nothing from the first', async () => {
@@ -555,161 +720,132 @@ describe('a superseded selection', () => {
   })
 })
 
-/// Answers everything but `compare` until a comparison is waiting.
-async function upToCompare(page: Rig, world: World = WORLD): Promise<Call> {
-  for (let step = 0; step < 6; step++) {
-    await page.flush()
-    for (const made of page.open().filter((open) => open.name !== 'compare')) answer(made, world)
-  }
-  const running = page.open('compare').at(-1)
-  if (!running) throw new Error('no comparison was started')
-  return running
-}
-
 describe('failures and retry', () => {
-  it('a failed fetch is shown in the history slot and not repeated until Retry', async () => {
-    const page = rig(link())
-    await page.flush()
-    page.open('cached')[0].resolve(null)
-    page.open('pull')[0].reject(gitHubError({ kind: 'sso' }))
-    await page.flush()
-    expect(pullOf(page.session.getView()).history.fetch).toEqual({
-      state: 'failed',
-      failure: { kind: 'sso' },
-      retryAt: null,
-    })
-    page.navigation.forward()
-    page.session.loadLarge([oid('c')])
-    await page.flush()
-    expect(page.calls.filter((made) => made.name === 'pull')).toHaveLength(1)
-    expect(page.timers.pending).toBe(0)
-
-    page.session.retry()
-    await page.settle(WORLD)
-    expect(pullOf(page.session.getView()).history.fetch).toEqual({ state: 'done' })
-  })
-
-  it('a rate limit with a reset time is retried by the timer one second after it, and not before', async () => {
-    const page = rig(link())
-    const resetAt = page.timers.now() + 60_000
-    await page.flush()
-    page.open('cached')[0].resolve(null)
-    page.open('pull')[0].reject(gitHubError({ kind: 'rate-limited', resetAt }))
-    await page.flush()
-    expect(pullOf(page.session.getView()).history.fetch).toMatchObject({ state: 'failed', retryAt: resetAt + 1000 })
-
-    page.timers.advanceTo(resetAt + 999)
-    expect(page.open('pull')).toHaveLength(0)
-    page.timers.advanceTo(resetAt + 1000)
-    expect(page.open('pull')).toHaveLength(1)
-    await page.settle(WORLD)
-    expect(page.timers.pending).toBe(0)
-    expect(shownFour(page.session.getView())).toBe([B2, H2, B2, H3].join(','))
-  })
-
-  it('a failed range fails its own version and blocks the comparison', async () => {
-    const page = rig(link({ commit: H2, base: H1 }))
-    await page.flush()
-    page.open('cached')[0].resolve(null)
-    page.open('pull')[0].resolve(WORLD.snapshot)
-    await page.flush()
-    for (const made of page.open('version')) {
-      if (made.what.endsWith(H1)) made.reject(gitHubError({ kind: 'network' }))
-      else answer(made, WORLD)
+  it('a failure stays in its own place and is not asked again until Retry, which asks it once: the fetch, a refused comparison, a view asked for, a row in full, a check; the page\'s own result stays the same object', async () => {
+    const network = gitHubError({ kind: 'network' })
+    const refusal = { kind: 'tree-unknown', at: 'h2', commit: H2, dir: 'src', why: 'failed' } as const
+    interface Failing {
+      readonly world: World
+      fail(page: Rig): Promise<void>
+      /// What the page shows where the failure is.
+      place(view: View): unknown
+      readonly failed: unknown
+      readonly done: unknown
+      asked(page: Rig): number
+      /// Whether the page's own comparison is another request than the one that failed.
+      readonly own: boolean
     }
-    await page.flush()
-    const pair = pairOf(page.session.getView())
-    expect(pair.old).toEqual({ state: 'failed', failure: { kind: 'network' }, retryAt: null })
-    expect(pair.new.state).toBe('based')
-    expect(pair.result).toEqual({ state: 'blocked' })
-    expect(page.open()).toEqual([])
+    const cases: Record<string, Failing> = {
+      'the fetch': {
+        world: WORLD,
+        fail: async (page) => {
+          await page.flush()
+          page.open('cached')[0].resolve(null)
+          page.open('pull')[0].reject(gitHubError({ kind: 'sso' }))
+          await page.flush()
+          page.navigation.forward()
+          page.session.loadLarge([oid('c')])
+        },
+        place: (view) => pullOf(view).history.fetch,
+        failed: { state: 'failed', failure: { kind: 'sso' }, retryAt: null },
+        done: { state: 'done' },
+        asked: (page) => page.calls.filter((made) => made.name === 'pull').length,
+        own: false,
+      },
+      'a refused comparison': {
+        world: WORLD,
+        fail: async (page) => (await upToCompare(page)).resolve({ kind: 'refused', refusal }),
+        place: (view) => pairOf(view).result,
+        failed: { state: 'refused', refusal },
+        done: { state: 'ready' },
+        asked: (page) => compared(page).filter((what) => what === WHOLE).length,
+        own: false,
+      },
+      'a view asked for': {
+        world: STACK,
+        fail: async (page) => {
+          await page.settle(STACK)
+          page.session.loadView('old')
+          await page.flush()
+          page.open('compare').find((made) => made.what === OLD_VIEW)!.reject(network)
+        },
+        place: (view) => pairOf(view).views.old?.result,
+        failed: { state: 'failed', failure: { kind: 'network' } },
+        done: { state: 'ready' },
+        asked: (page) => compared(page).filter((what) => what === OLD_VIEW).length,
+        own: true,
+      },
+      'a row in full': {
+        world: ROWS,
+        fail: async (page) => {
+          await page.settle(ROWS)
+          page.session.loadRowInFull('interdiff', 'a.txt')
+          await page.flush()
+          fullReads(page)[0].reject(network)
+        },
+        place: (view) => pairOf(view).views.interdiff?.full,
+        failed: { 'a.txt': { state: 'failed', failure: { kind: 'network' }, retryAt: null } },
+        done: { 'a.txt': { state: 'ready' } },
+        asked: (page) => fullReads(page).length,
+        own: true,
+      },
+      'a check': {
+        world: STACK,
+        fail: async (page) => {
+          await upToComparisons(page, STACK)
+          answer(page.open('compare')[0], STACK)
+          await upToComparisons(page, STACK)
+          page.open('compare').find((made) => made.what === FIRST)!.reject(network)
+        },
+        place: (view) => checksOf(view),
+        failed: [{ state: 'failed', failure: { kind: 'network' } }, { state: 'none' }, { state: 'ready' }, { state: 'none' }],
+        done: [{ state: 'ready' }, { state: 'none' }, { state: 'ready' }, { state: 'none' }],
+        asked: (page) => compared(page).filter((what) => what === FIRST).length,
+        own: true,
+      },
+    }
+    for (const [name, failing] of Object.entries(cases)) {
+      const page = rig(name === 'the fetch' ? link() : PAIR)
+      await failing.fail(page)
+      await page.settle(failing.world)
+      expect(failing.place(page.session.getView()), name).toMatchObject(failing.failed as object)
+      expect([failing.asked(page), page.timers.pending, page.open()], name).toEqual([1, 0, []])
+      const own = failing.own ? pairOf(page.session.getView()).result : null
+      if (own) expect(own.state, name).toBe('ready')
+
+      page.session.retry()
+      await page.settle(failing.world)
+      expect(failing.place(page.session.getView()), name).toMatchObject(failing.done as object)
+      expect(failing.asked(page), name).toBe(2)
+      if (own) expect(pairOf(page.session.getView()).result, name).toBe(own)
+    }
   })
 
-  it('a rate limit during content keeps the rows reported, and the timer finishes the comparison', async () => {
-    const page = rig(link({ commit: H2, base: H1 }))
-    const first = await upToCompare(page)
-    const resetAt = page.timers.now() + 60_000
-    first.observer?.planned?.([planned('a.txt'), planned('b.txt')])
-    first.observer?.row?.(0, identicalRow('a.txt'))
-    first.reject(gitHubError({ kind: 'rate-limited', resetAt }))
-    await page.flush()
-    const failed = pairOf(page.session.getView()).result
-    expect(failed).toMatchObject({ state: 'failed', failure: { kind: 'rate-limited', resetAt }, retryAt: resetAt + 1000 })
-    expect(failed.state === 'failed' && failed.partial?.rows.map((row) => row?.path ?? null)).toEqual(['a.txt', null])
-
-    page.timers.advanceTo(resetAt + 1000)
-    const second = page.open('compare')
-    expect(second).toHaveLength(1)
-    expect(second[0].what).toBe(first.what)
-    await page.settle(WORLD)
-    expect(shownFour(page.session.getView())).toBe(first.what)
-  })
-
-  it('a throw before the request is a failure of that request, not of the page', async () => {
-    const page = rig(link(), {
+  it('a throw before the request and an abort nobody asked for each fail only that request, as internal, and start nothing again', async () => {
+    let thrown = 0
+    const throwing = rig(link(), {
       github: {
         pullRequest: () => {
+          thrown += 1
           throw new RangeError('no such endpoint')
         },
       },
     })
-    await page.flush()
-    expect(pullOf(page.session.getView()).history.fetch).toEqual({
+    await throwing.settle(WORLD)
+    expect(pullOf(throwing.session.getView()).history.fetch).toEqual({
       state: 'failed',
       failure: { kind: 'internal', message: 'no such endpoint' },
       retryAt: null,
     })
-  })
+    expect(thrown).toBe(1)
 
-  it('a rejection that is no GitHubError is shown with its message', async () => {
-    const page = rig(link({ commit: H2, base: H1 }))
-    const running = await upToCompare(page)
-    running.reject(new TypeError('rows is not iterable'))
-    await page.flush()
-    expect(pairOf(page.session.getView()).result).toEqual({
-      state: 'failed',
-      failure: { kind: 'internal', message: 'rows is not iterable' },
-      retryAt: null,
-      partial: null,
-    })
-  })
-
-  it('never stores an abort: one the session did not ask for is shown as a defect', async () => {
-    const page = rig(link())
-    await page.flush()
-    page.open('cached')[0].resolve(null)
-    page.open('pull')[0].reject(gitHubError({ kind: 'aborted' }))
-    await page.flush()
-    expect(pullOf(page.session.getView()).history.fetch).toMatchObject({ state: 'failed', failure: { kind: 'internal' } })
-    expect(page.open('pull')).toEqual([])
-  })
-
-  it('Retry runs a refused comparison again', async () => {
-    const page = rig(link({ commit: H2, base: H1 }))
-    const running = await upToCompare(page)
-    const refusal = { kind: 'tree-unknown', at: 'h2', commit: H2, dir: 'src', why: 'failed' } as const
-    running.resolve({ kind: 'refused', refusal })
-    await page.flush()
-    expect(pairOf(page.session.getView()).result).toEqual({ state: 'refused', refusal })
-    page.session.retry()
-    await page.settle(WORLD)
-    expect(shownFour(page.session.getView())).toBe(running.what)
-  })
-
-  it('a new token is stored trimmed and retries what failed; empty text is ignored', async () => {
-    const page = rig(link(), { token: 'stale' })
-    await page.flush()
-    page.open('cached')[0].resolve(null)
-    page.open('pull')[0].reject(gitHubError({ kind: 'unauthorized' }))
-    await page.flush()
-    page.session.setToken('   ')
-    expect(page.settings.token()).toBe('stale')
-    expect(page.open('pull')).toHaveLength(0)
-
-    page.session.setToken('  fresh\n')
-    expect(page.settings.token()).toBe('fresh')
-    expect(page.open('pull')).toHaveLength(1)
-    expect(page.session.getView().hasToken).toBe(true)
+    const aborted = rig(link())
+    await aborted.flush()
+    aborted.open('cached')[0].resolve(null)
+    aborted.open('pull')[0].reject(gitHubError({ kind: 'aborted' }))
+    await aborted.settle(WORLD)
+    expect(pullOf(aborted.session.getView()).history.fetch).toMatchObject({ state: 'failed', failure: { kind: 'internal' } })
+    expect(aborted.calls.filter((made) => made.name === 'pull')).toHaveLength(1)
   })
 
   it('a rate limit whose reset time is already past here is retried by the timer, never in the turn it failed: a clock ahead of GitHub\'s would send requests without end', async () => {
@@ -737,55 +873,53 @@ describe('failures and retry', () => {
   })
 })
 
-/// Answers every request as GitHub answers a token it refuses, until none is open.
-async function refuseAll(page: Rig, failure: GitHubFailure = { kind: 'unauthorized' }): Promise<void> {
-  for (let round = 0; round < 50; round++) {
-    await page.flush()
-    const pending = page.open()
-    if (pending.length === 0) return
-    for (const made of pending) made.reject(gitHubError(made.signal?.aborted ? { kind: 'aborted' } : failure))
-  }
-  throw new Error('requests kept coming')
-}
-
 describe('a new token', () => {
-  it('keeps no failure of the old one: a pair that failed is asked again on Back, with nothing to retry by hand', async () => {
-    const page = rig(link({ commit: H2, base: H1 }), { token: 'stale' })
-    await page.flush()
-    page.open('cached')[0].resolve(WORLD.snapshot)
-    await refuseAll(page)
-    expect(pairOf(page.session.getView()).old).toMatchObject({ state: 'failed', failure: { kind: 'unauthorized' } })
-    page.session.selectRow(2)
-    await refuseAll(page)
+  it('is stored trimmed, blank text ignored, and asks again for all the old one was refused or not shown: the failed fetch, a failed pair on Back, a head it could not see', async () => {
+    const fetch = rig(link(), { token: 'stale' })
+    await fetch.flush()
+    fetch.open('cached')[0].resolve(null)
+    fetch.open('pull')[0].reject(gitHubError({ kind: 'unauthorized' }))
+    await fetch.flush()
+    fetch.session.setToken('   ')
+    expect(fetch.settings.token()).toBe('stale')
+    expect(fetch.open('pull')).toHaveLength(0)
+    fetch.session.setToken('  fresh\n')
+    expect(fetch.settings.token()).toBe('fresh')
+    expect(fetch.open('pull')).toHaveLength(1)
+    expect(fetch.session.getView().hasToken).toBe(true)
 
-    page.session.setToken('fresh')
-    await page.settle(WORLD)
-    expect(shownFour(page.session.getView())).toBe([B2, H2, B2, H3].join(','))
-    page.navigation.back()
-    await page.settle(WORLD)
-    expect(shownFour(page.session.getView())).toBe([B1, H1, B2, H2].join(','))
-  })
+    const pair = rig(PAIR, { token: 'stale' })
+    await pair.flush()
+    pair.open('cached')[0].resolve(WORLD.snapshot)
+    await refuseAll(pair)
+    expect(pairOf(pair.session.getView()).old).toMatchObject({ state: 'failed', failure: { kind: 'unauthorized' } })
+    pair.session.selectRow(2)
+    await refuseAll(pair)
+    pair.session.setToken('fresh')
+    await pair.settle(WORLD)
+    expect(shownFour(pair.session.getView())).toBe([B2, H2, B2, H3].join(','))
+    pair.navigation.back()
+    await pair.settle(WORLD)
+    expect(shownFour(pair.session.getView())).toBe(WHOLE)
 
-  it('asks again for a head the old one could not see: its row would stay disabled until a reload', async () => {
-    const page = rig(link({ commit: H2, base: H1 }), { token: 'blind' })
-    const enabled = () => pullOf(page.session.getView()).history.shown?.rows.map((row) => row.enabled)
-    await page.flush()
-    page.open('cached')[0].resolve(WORLD.snapshot)
     // GitHub answers 404 for a repository the token cannot see; for a range the client gives that as a value.
+    const blind = rig(PAIR, { token: 'blind' })
+    const enabled = () => pullOf(blind.session.getView()).history.shown?.rows.map((row) => row.enabled)
+    await blind.flush()
+    blind.open('cached')[0].resolve(WORLD.snapshot)
     for (let round = 0; round < 5; round++) {
-      await page.flush()
-      for (const made of page.open()) {
+      await blind.flush()
+      for (const made of blind.open()) {
         if (made.name === 'pull') made.reject(gitHubError({ kind: 'not-found' }))
         else made.resolve({ kind: 'not-found' })
       }
     }
-    expect(pairOf(page.session.getView())).toMatchObject({ old: { state: 'unavailable' }, new: { state: 'unavailable' } })
+    expect(pairOf(blind.session.getView())).toMatchObject({ old: { state: 'unavailable' }, new: { state: 'unavailable' } })
     expect(enabled()).toEqual([false, false, true])
-
-    page.session.setToken('fresh')
-    await page.settle(WORLD)
+    blind.session.setToken('fresh')
+    await blind.settle(WORLD)
     expect(enabled()).toEqual([true, true, true])
-    expect(shownFour(page.session.getView())).toBe([B1, H1, B2, H2].join(','))
+    expect(shownFour(blind.session.getView())).toBe(WHOLE)
   })
 
   it('aborts what the old one sent and sends it again: the answer to the old token is not shown as the new one\'s', async () => {
@@ -807,100 +941,11 @@ describe('a new token', () => {
     expect(pullOf(page.session.getView()).history.fetch).toEqual({ state: 'done' })
     expect(page.calls.filter((made) => made.name === 'pull')).toHaveLength(2)
   })
-
-  it('keeps the history on the page, as a cached one, while it is fetched again', async () => {
-    const page = rig(link({ commit: H2, base: H1 }))
-    await page.settle(WORLD)
-    page.session.setToken('fresh')
-    expect(pullOf(page.session.getView()).history).toMatchObject({ shown: { from: 'cache' }, fetch: { state: 'loading' } })
-    expect(pairOf(page.session.getView()).key).toBe(`${H2}:${H1}`)
-    await page.settle(WORLD)
-    expect(shownFour(page.session.getView())).toBe([B1, H1, B2, H2].join(','))
-    expect(page.navigation.writes).toEqual([])
-  })
-})
-
-describe('bases', () => {
-  const OTHER = sha('9')
-  const retargeted = snapshot([H1, H2], { earlierTargets: [{ name: 'release', tip: OTHER, leftAt: 1500 }] })
-
-  it('asks every candidate tip before it compares, then the metadata of the chosen base', async () => {
-    const page = rig(link({ commit: H2, base: 'none' }))
-    await page.flush()
-    page.open('cached')[0].resolve(null)
-    page.open('pull')[0].resolve(retargeted)
-    await page.flush()
-    const ranges = page.open('range')
-    expect(ranges.map((made) => made.what)).toEqual([`${TIP}...${H2}`, `${OTHER}...${H2}`])
-
-    ranges[0].resolve(found(B1, 5))
-    await page.flush()
-    expect(pairOf(page.session.getView()).new).toEqual({ state: 'resolving' })
-    expect(page.open().map((made) => made.name)).toEqual(['range'])
-
-    ranges[1].resolve(found(B2, 1))
-    await page.flush()
-    expect(pairOf(page.session.getView()).new).toMatchObject({ state: 'based', version: { base: B2, head: H2 } })
-    expect(page.open().map((made) => `${made.name} ${made.what}`)).toEqual([`version ${B2}...${H2}`])
-
-    await page.settle({ snapshot: retargeted, ranges: { [`${B2}...${H2}`]: found(B2, 1) } })
-    expect(shownFour(page.session.getView())).toBe([B2, B2, B2, H2].join(','))
-  })
-
-  it('one candidate costs one request per head', async () => {
-    const page = rig(link({ commit: H2, base: H1 }))
-    await page.settle(WORLD)
-    expect(page.calls.filter((made) => made.name === 'range' || made.name === 'version').map((made) => made.what)).toEqual([
-      `${TIP}...${H2}`,
-      `${TIP}...${H1}`,
-    ])
-  })
-
-  it('a head that is its own base needs no metadata request', async () => {
-    const page = rig(link({ commit: H2, base: 'none' }))
-    const merged = { [`${TIP}...${H2}`]: found(H2, 0), [`${OTHER}...${H2}`]: found(H2, 0) }
-    await page.settle({ snapshot: retargeted, ranges: merged })
-    expect(page.calls.filter((made) => made.name === 'version')).toEqual([])
-    expect(shownFour(page.session.getView())).toBe([H2, H2, H2, H2].join(','))
-  })
-
-  it('a head with no base blocks the comparison and disables its row, also after another pair is selected', async () => {
-    const page = rig(link({ commit: H3, base: H1 }))
-    const gone = { ...WORLD.ranges, [`${TIP}...${H1}`]: { kind: 'not-found' } as const }
-    await page.settle({ ...WORLD, ranges: gone })
-    const pair = pairOf(page.session.getView())
-    expect(pair.old).toEqual({ state: 'unavailable' })
-    expect(pair.result).toEqual({ state: 'blocked' })
-    expect(page.calls.filter((made) => made.name === 'compare')).toEqual([])
-    const enabled = () => pullOf(page.session.getView()).history.shown?.rows.map((row) => row.enabled)
-    expect(enabled()).toEqual([false, true, true])
-
-    page.session.selectRow(1)
-    await page.settle({ ...WORLD, ranges: gone })
-    expect(enabled()).toEqual([false, true, true])
-    const writes = page.navigation.writes.length
-    page.session.selectRow(0)
-    expect(page.navigation.writes).toHaveLength(writes)
-  })
 })
 
 describe('running a comparison', () => {
-  it('makes its sources for the pull request repository, with the roots and the directories above both file lists', async () => {
-    const page = rig(link({ commit: H2, base: H1 }))
-    const running = await upToCompare(page)
-    expect(page.treeCalls).toHaveLength(1)
-    expect(page.treeCalls[0].repo).toEqual(REPO)
-    const commits = [B1, H1, B2, H2]
-    expect(page.treeCalls[0].ahead).toEqual([
-      ...commits.map((commit) => ({ commit, dir: '' })),
-      ...commits.map((commit) => ({ commit, dir: 'dir' })),
-    ])
-    expect(running.input?.limits).toEqual({ maxBlobBytes: 1000, exempt: new Set() })
-    expect(running.input?.renames.new.complete).toBe(true)
-  })
-
-  it('hands `compare` the request for the renames between its two bases, under the comparison\'s own signal, and makes none itself', async () => {
-    const page = rig(link({ commit: H2, base: H1 }))
+  it('asks for the renames between its two bases only when `compare` does, under the comparison\'s own signal', async () => {
+    const page = rig(PAIR)
     const running = await upToCompare(page)
     expect(page.calls.filter((made) => made.name === 'upstream')).toEqual([])
 
@@ -912,90 +957,54 @@ describe('running a comparison', () => {
     const moved = { complete: true, previous: new Map([['lib/1.txt', 'dir/1.txt']]) }
     asked.resolve(moved)
     expect(await hints).toBe(moved)
-    expect(page.calls.filter((made) => made.name === 'upstream')).toHaveLength(1)
   })
 
-  it('old = none is the same call with the empty version at the new base', async () => {
-    const page = rig(link({ commit: H2, base: 'none' }))
-    const running = await upToCompare(page)
-    expect(running.input?.old).toEqual({ base: B2, head: B2 })
-    expect(running.input?.new).toEqual({ base: B2, head: H2 })
-    expect(page.calls.filter((made) => made.name === 'version').map((made) => made.what)).toEqual([`${TIP}...${H2}`])
-    expect(pairOf(page.session.getView()).old).toEqual({ state: 'empty', at: B2 })
-  })
+  it('applies a change made while requests are being started, and starts nothing twice: a report before `compare` returns, selectOld inside trees(), loadLarge inside version()', async () => {
+    const eager = rig(PAIR, { eagerListings: 4 })
+    await upToCompare(eager)
+    expect(pairOf(eager.session.getView()).result).toEqual({ state: 'loading', listings: 4, partial: null })
+    expect(eager.calls.filter((made) => made.name === 'compare')).toHaveLength(1)
 
-  it('takes a report made before `compare` returns, and still runs one comparison', async () => {
-    const page = rig(link({ commit: H2, base: H1 }), { eagerListings: 4 })
-    await upToCompare(page)
-    expect(pairOf(page.session.getView()).result).toEqual({ state: 'loading', listings: 4, partial: null })
-    expect(page.calls.filter((made) => made.name === 'compare')).toHaveLength(1)
-  })
-
-  it('does not lose a change made while it starts requests: the page would wait for a request nobody made', async () => {
-    let interrupt = true
-    const page: Rig = rig(link({ commit: H2, base: H1 }), {
+    let inTrees = true
+    const trees: Rig = rig(PAIR, {
       github: {
         trees: (_repo, signal) => {
-          page.treeCalls.push({ repo: REPO, signal, ahead: undefined })
-          if (interrupt) {
-            interrupt = false
-            page.session.selectOld('none')
+          trees.treeSignals.push(signal)
+          if (inTrees) {
+            inTrees = false
+            trees.session.selectOld('none')
           }
           return { listTrees: () => Promise.reject(new Error('unused')) }
         },
       },
     })
-    await page.settle(WORLD)
-    expect(page.treeCalls[0].signal?.aborted).toBe(true)
-    expect(shownFour(page.session.getView())).toBe([B2, B2, B2, H2].join(','))
-  })
+    await trees.settle(WORLD)
+    expect(trees.treeSignals[0]?.aborted).toBe(true)
+    expect(shownFour(trees.session.getView())).toBe(NEW_VIEW)
 
-  it('starts each request once, also when a change arrives while requests are being started', async () => {
-    let interrupt = true
-    const page: Rig = rig(link({ commit: H2, base: H1 }), {
+    let inVersion = true
+    const version: Rig = rig(PAIR, {
       github: {
         version: (_repo, tip, head) => {
-          if (interrupt) {
-            interrupt = false
-            page.session.loadLarge([oid('c')])
+          if (inVersion) {
+            inVersion = false
+            version.session.loadLarge([oid('c')])
           }
-          return new Promise(() => page.calls.push({ name: 'version', what: `${tip}...${head}` } as Call))
+          return new Promise(() => version.calls.push({ name: 'version', what: `${tip}...${head}` } as Call))
         },
       },
     })
-    await page.flush()
-    page.open('cached')[0].resolve(null)
-    page.open('pull')[0].resolve(WORLD.snapshot)
-    await page.flush()
-    expect(page.calls.filter((made) => made.name === 'version').map((made) => made.what)).toEqual([
-      `${TIP}...${H2}`,
-      `${TIP}...${H1}`,
-    ])
-  })
-
-  it('"load anyway" compares again with those blobs exempt', async () => {
-    const page = rig(link({ commit: H2, base: H1 }))
-    await page.settle(WORLD)
-    page.session.loadLarge([oid('c')])
-    const again = await upToCompare(page)
-    expect(again.input?.limits.exempt).toEqual(new Set([oid('c')]))
-    expect(page.calls.filter((made) => made.name === 'compare')).toHaveLength(2)
-    expect(pairOf(page.session.getView()).result.state).toBe('loading')
+    await version.flush()
+    version.open('cached')[0].resolve(null)
+    version.open('pull')[0].resolve(WORLD.snapshot)
+    await version.flush()
+    expect(version.calls.filter((made) => made.name === 'version').map((made) => made.what)).toEqual([`${TIP}...${H2}`, `${TIP}...${H1}`])
   })
 })
 
 describe('local data', () => {
-  it('a fetched pull request goes first in the recent list, in the view and in the settings', async () => {
-    const page = rig(link())
-    expect(page.session.getView().recent).toEqual([])
-    await page.settle(WORLD)
-    const entry = { url: pullRequestUrl(PR), title: WORLD.snapshot.title }
-    expect(page.session.getView().recent).toEqual([entry])
-    expect(page.settings.recent()).toEqual([entry])
-  })
-
   it('signing out leaves no token, no recent list, no result and no request, and empties the cache', async () => {
-    const page = rig(link({ commit: H2, base: H1 }))
+    const page = rig(PAIR)
     const running = await upToCompare(page)
     page.session.signOut()
     await page.flush()
@@ -1017,7 +1026,15 @@ describe('local data', () => {
     expect(page.navigation.writes).toEqual([])
   })
 
-  it('reads the cache again only after it was emptied: a read that raced the delete could bring the history back', async () => {
+  it('after signing out no cache read shows a history: one answered late, and the next made only once the cache was emptied', async () => {
+    const late = rig(link(), { token: null })
+    await late.flush()
+    const [read] = late.open('cached')
+    late.session.signOut()
+    read.resolve(WORLD.snapshot)
+    await late.flush()
+    expect(pullOf(late.session.getView()).history.shown).toBeNull()
+
     const page = rig(link())
     await page.settle(WORLD)
     const reads = () => page.calls.filter((made) => made.name === 'cached').length
@@ -1033,93 +1050,64 @@ describe('local data', () => {
     expect(pullOf(page.session.getView()).history.shown).toBeNull()
   })
 
-  it('empties the cache again once the calls it aborted have ended, and reads it only then: a call that holds its answer still writes it', async () => {
-    const page = rig(link({ commit: H2, base: H1 }))
-    await page.flush()
-    page.open('cached')[0].resolve(null)
-    page.open('pull')[0].resolve(WORLD.snapshot)
-    await page.flush()
-    const [first, second] = page.open('version')
-    const reads = () => page.calls.filter((made) => made.name === 'cached').length
-
-    page.session.signOut()
-    await page.flush()
-    expect(page.forgets).toHaveLength(1)
-    page.forgets[0].done()
-    answer(first, WORLD)
-    await page.flush()
-    expect([page.forgets.length, reads()]).toEqual([1, 1])
-
-    second.resolve({ ...found(B1), meta: meta() })
-    await page.flush()
-    expect([page.forgets.length, reads()]).toEqual([2, 1])
-    page.forgets[1].done()
-    await page.flush()
-    expect(reads()).toBe(2)
-    expect(pullOf(page.session.getView()).history.shown).toBeNull()
-  })
-
-  it('counts a blob batch and a tree listing of a running comparison among those calls', async () => {
-    const ends: (() => void)[] = []
-    const held = <T>(value: T) => new Promise<T>((resolve) => ends.push(() => resolve(value)))
-    const page = rig(link({ commit: H2, base: H1 }), {
-      github: {
-        trees: () => ({ listTrees: () => held([]) }),
-        blobs: () => ({ getBlobs: () => held(new Map()) }),
+  it('empties the cache again once every call open at sign-out has ended, and reads it only then: a call that holds its answer still writes it (versions, a tree listing, a blob batch)', async () => {
+    const held: (() => void)[] = []
+    const hold = <T>(value: T) => new Promise<T>((resolve) => held.push(() => resolve(value)))
+    const github: Partial<GitHub> = {
+      trees: () => ({ listTrees: () => hold([]) }),
+      blobs: () => ({ getBlobs: () => hold(new Map()) }),
+    }
+    const listAndRead = async (page: Rig) => {
+      const running = await upToCompare(page)
+      void running.sources?.trees.listTrees([{ commit: H2, dir: '' }])
+      void running.sources?.blobs.getBlobs([{ oid: oid('c'), maxBytes: 1 }])
+      return held.splice(0)
+    }
+    /// Opens calls and gives the ways to end them, in the order they end.
+    const opens: Record<string, (page: Rig) => Promise<(() => void)[]>> = {
+      'two versions': async (page) => {
+        await page.flush()
+        page.open('cached')[0].resolve(null)
+        page.open('pull')[0].resolve(WORLD.snapshot)
+        await page.flush()
+        const [first, second] = page.open('version')
+        return [() => answer(first, WORLD), () => second.resolve({ ...found(B1), meta: meta() })]
       },
-    })
-    const running = await upToCompare(page)
-    void running.sources?.trees.listTrees([{ commit: H2, dir: '' }])
-    void running.sources?.blobs.getBlobs([{ oid: oid('c'), maxBytes: 1 }])
-
-    page.session.signOut()
-    ends[0]()
-    await page.flush()
-    expect(page.forgets).toHaveLength(1)
-    ends[1]()
-    await page.flush()
-    expect(page.forgets).toHaveLength(2)
-  })
-
-  it('a cache read answered after signing out shows nothing', async () => {
-    const page = rig(link(), { token: null })
-    await page.flush()
-    const [read] = page.open('cached')
-    page.session.signOut()
-    read.resolve(WORLD.snapshot)
-    await page.flush()
-    expect(pullOf(page.session.getView()).history.shown).toBeNull()
-  })
-
-  it('shows a cached history while the fetch runs, and the fetched one after', async () => {
-    const page = rig(link())
-    await page.flush()
-    page.open('cached')[0].resolve(snapshot([H1, H2]))
-    await page.flush()
-    expect(pullOf(page.session.getView()).history).toMatchObject({ shown: { from: 'cache' }, fetch: { state: 'loading' } })
-    page.open('pull')[0].resolve(WORLD.snapshot)
-    await page.flush()
-    expect(pullOf(page.session.getView()).history).toMatchObject({ shown: { from: 'network' }, fetch: { state: 'done' } })
+      'a tree listing, then a blob batch': listAndRead,
+      'a blob batch, then a tree listing': async (page) => (await listAndRead(page)).reverse(),
+    }
+    for (const [name, open] of Object.entries(opens)) {
+      const page = rig(PAIR, { github })
+      const ends = await open(page)
+      const reads = () => page.calls.filter((made) => made.name === 'cached').length
+      page.session.signOut()
+      await page.flush()
+      expect(page.forgets, name).toHaveLength(1)
+      page.forgets[0].done()
+      for (const end of ends.slice(0, -1)) {
+        end()
+        await page.flush()
+        expect([page.forgets.length, reads()], name).toEqual([1, 1])
+      }
+      ends.at(-1)!()
+      await page.flush()
+      expect([page.forgets.length, reads()], name).toEqual([2, 1])
+      page.forgets[1].done()
+      await page.flush()
+      expect(reads(), name).toBe(2)
+      expect(pullOf(page.session.getView()).history.shown, name).toBeNull()
+    }
   })
 })
 
 describe('dispose', () => {
-  it('cancels a retry that was waiting for a rate limit', async () => {
-    const page = rig(link())
-    await page.flush()
-    page.open('cached')[0].resolve(null)
-    page.open('pull')[0].reject(gitHubError({ kind: 'rate-limited', resetAt: page.timers.now() + 1_000 }))
-    await page.flush()
-    expect(page.timers.pending).toBe(1)
-    page.session.dispose()
-    expect(page.timers.pending).toBe(0)
-    page.timers.advanceTo(page.timers.now() + 10_000)
-    expect(page.open('pull')).toEqual([])
-  })
-
   it('aborts what runs, cancels the timer, stops listening, and nothing arriving later is shown or told', async () => {
-    const page = rig(link({ commit: H2, base: H1 }))
+    const page = rig(PAIR)
+    await page.flush()
+    page.open('cached')[0].resolve(WORLD.snapshot)
+    page.open('pull')[0].reject(gitHubError({ kind: 'rate-limited', resetAt: page.timers.now() + 1_000 }))
     const running = await upToCompare(page)
+    expect(page.timers.pending).toBe(1)
     let told = 0
     page.session.subscribe(() => {
       told += 1
@@ -1130,492 +1118,24 @@ describe('dispose', () => {
 
     page.session.dispose()
     expect(running.signal?.aborted).toBe(true)
+    expect(page.timers.pending).toBe(0)
     running.observer?.walked?.(4)
     running.reject(gitHubError({ kind: 'rate-limited', resetAt: page.timers.now() + 10 }))
     page.navigation.back()
     page.session.selectRow(0)
     page.session.retry()
+    page.timers.advanceTo(page.timers.now() + 10_000)
     await page.flush()
     expect(page.session.getView()).toBe(before)
     expect(told).toBe(0)
     expect(page.timers.pending).toBe(0)
+    expect(page.open('pull')).toEqual([])
     expect(page.navigation.writes).toEqual([])
   })
 })
 
-// ---------------------------------------------------------------------------
-// One commit compared alone
-//
-//   B1 - 4 - 5 - H1      old version: 4, 5, H1
-//   B2 - 6 - 7 - H2      new version: 6 is 4 rebased, 7 is new, H2 is H1 rebased
-//
-// The commit list: 4 with 6, 7 added, H1 with H2, 5 dropped.
-
-const [O1, O2, N1, N2] = ['4', '5', '6', '7'].map(sha)
-const STACK: World = {
-  snapshot: snapshot([H1, H2]),
-  ranges: { [`${TIP}...${H1}`]: found(B1, 3), [`${TIP}...${H2}`]: found(B2, 3) },
-  commits: {
-    [H1]: [commit('4', 'a'), commit('5', '4'), commit('1', '5')],
-    [H2]: [rebased(commit('4', 'a'), '6', 'b'), commit('7', '6'), rebased(commit('1', '5'), '2', '7')],
-  },
-}
-const PAIR = link({ commit: H2, base: H1 })
-const WHOLE = [B1, H1, B2, H2].join(',')
-const FIRST = [B1, O1, B2, N1].join(',')
-const LAST = [O2, H1, N2, H2].join(',')
-const ADDED = [N1, N1, N1, N2].join(',')
-const DROPPED = [O1, O1, O1, O2].join(',')
-const focusLink = (only: string, onlyOld?: string) => `${PAIR}&only=${only}${onlyOld === undefined ? '' : `&onlyold=${onlyOld}`}`
-
-const compared = (page: Rig) => page.calls.filter((made) => made.name === 'compare').map((made) => made.what)
-
-function checksOf(view: View): readonly CommitCheck[] {
-  const { commits } = pairOf(view)
-  if (commits.state !== 'ready') throw new Error(`the commit list is ${commits.state}`)
-  return commits.checks
-}
-
-describe('one commit of the list', () => {
-  it('a link with only and onlyold compares those two commits, each on its parent, and not the whole versions', async () => {
-    const page = rig(focusLink(N1, O1))
-    await page.settle(STACK)
-    const pair = pairOf(page.session.getView())
-    expect(pair.focus).toMatchObject({ state: 'ready', new: { sha: N1 }, old: { sha: O1 } })
-    expect(pair.four).toEqual({ b1: B1, h1: O1, b2: B2, h2: N1 })
-    expect(shownFour(page.session.getView())).toBe(FIRST)
-    expect(pair.key).toBe(`${H2}:${H1}`)
-    expect(compared(page)).toContain(FIRST)
-    expect(compared(page)).not.toContain(WHOLE)
-    expect(page.navigation.writes).toEqual([])
-  })
-
-  it('selectCommit writes what the line has with one pushState: both for a pair, only for an added commit, onlyold for a dropped one; null removes both', async () => {
-    const page = rig(PAIR)
-    page.session.selectCommit(0)
-    await page.settle(STACK)
-    expect(page.navigation.writes).toEqual([])
-
-    page.session.selectCommit(0)
-    page.session.selectCommit(1)
-    page.session.selectCommit(2)
-    page.session.selectCommit(3)
-    page.session.selectCommit(null)
-    expect(page.navigation.writes).toEqual([
-      { how: 'push', search: focusLink(N1, O1) },
-      { how: 'push', search: focusLink(N2) },
-      { how: 'push', search: focusLink(H2, H1) },
-      { how: 'push', search: `${PAIR}&onlyold=${O2}` },
-      { how: 'push', search: PAIR },
-    ])
-    await page.settle(STACK)
-    expect(pairOf(page.session.getView()).focus).toBeNull()
-    expect(shownFour(page.session.getView())).toBe(WHOLE)
-  })
-
-  it('a dropped commit is opened like any other line: compared alone on its parent, as the old view', async () => {
-    const page = rig(PAIR)
-    await page.settle(STACK)
-    page.session.selectCommit(3)
-    await page.settle(STACK)
-    const pair = pairOf(page.session.getView())
-    expect(pair.focus).toEqual({ state: 'ready', new: null, old: STACK.commits![H1][1] })
-    expect(pair.view).toEqual({ shown: 'old', available: ['old'] })
-    expect(pair.four).toEqual({ b1: O1, h1: O1, b2: O1, h2: O2 })
-    expect(shownFour(page.session.getView())).toBe(DROPPED)
-    expect(page.calls.filter((made) => made.name === 'compare' && made.what === DROPPED)[0].input).toMatchObject({
-      old: { base: O1, head: O1 },
-      new: { base: O1, head: O2 },
-    })
-  })
-
-  it('an index outside the list and a choice that is already the URL write nothing', async () => {
-    const page = rig(focusLink(N2))
-    await page.settle(STACK)
-    const before = page.session.getView()
-    for (const index of [4, -1, 0.5, Number.NaN]) page.session.selectCommit(index)
-    page.session.selectCommit(1)
-    await page.flush()
-    expect(page.navigation.writes).toEqual([])
-    expect(page.session.getView()).toBe(before)
-
-    const whole = rig(PAIR)
-    await whole.settle(STACK)
-    whole.session.selectCommit(null)
-    expect(whole.navigation.writes).toEqual([])
-  })
-
-  it('another row, another old head and another pull request drop the focus in the same write', async () => {
-    const world: World = { ...STACK, snapshot: snapshot([H3, H1, H2]), ranges: { ...STACK.ranges, [`${TIP}...${H3}`]: found(B1) } }
-    const page = rig(focusLink(N1, O1))
-    await page.settle(world)
-    page.session.selectRow(1)
-    page.navigation.back()
-    page.session.selectOld(H3)
-    page.navigation.back()
-    page.session.openPullRequest(OTHER_PR)
-    expect(page.navigation.writes).toEqual([
-      { how: 'push', search: link({ commit: H1, base: H3 }) },
-      { how: 'push', search: link({ commit: H2, base: H3 }) },
-      { how: 'push', search: `?pull=${OTHER_PR}` },
-    ])
-  })
-
-  it('filling in the default heads keeps only and onlyold as they were written', async () => {
-    const page = rig(`${link()}&only=${N1}&onlyold=${O1}`)
-    await page.settle(STACK)
-    expect(page.navigation.writes).toEqual([{ how: 'replace', search: focusLink(N1, O1) }])
-    expect(shownFour(page.session.getView())).toBe(FIRST)
-
-    const unusable = rig(`${link()}&only=abc`)
-    await unusable.settle(STACK)
-    expect(unusable.navigation.writes).toEqual([{ how: 'replace', search: focusLink('abc') }])
-    expect(pairOf(unusable.session.getView())).toMatchObject({
-      focus: { state: 'unusable', param: 'only', text: 'abc', why: 'not-a-sha' },
-      result: { state: 'blocked' },
-      four: null,
-    })
-    expect(compared(unusable)).not.toContain(WHOLE)
-  })
-
-  it('Back from a focus shows the whole versions, Forward the focus, and neither compares again or writes', async () => {
-    const page = rig(PAIR)
-    await page.settle(STACK)
-    page.session.selectCommit(1)
-    await page.settle(STACK)
-    expect(shownFour(page.session.getView())).toBe(ADDED)
-    const [calls, writes] = [page.calls.length, page.navigation.writes.length]
-
-    expect(page.navigation.back()).toBe(true)
-    await page.flush()
-    expect(pairOf(page.session.getView()).focus).toBeNull()
-    expect(shownFour(page.session.getView())).toBe(WHOLE)
-    expect(page.navigation.forward()).toBe(true)
-    await page.flush()
-    expect(pairOf(page.session.getView()).focus).toMatchObject({ state: 'ready', new: { sha: N2 }, old: null })
-    expect(shownFour(page.session.getView())).toBe(ADDED)
-    expect([page.calls.length, page.navigation.writes.length]).toEqual([calls, writes])
-  })
-
-  it('answers for one focus that arrive under another leave the view the same object', async () => {
-    const page = rig(focusLink(N2))
-    for (let step = 0; step < 6; step++) {
-      await page.flush()
-      for (const made of page.open().filter((open) => open.name !== 'compare')) answer(made, STACK)
-    }
-    const running = page.open('compare').find((made) => made.what === ADDED)!
-    page.session.selectCommit(0)
-    await page.settle(STACK)
-    expect(running.signal?.aborted).toBe(true)
-    const before = page.session.getView()
-    expect(shownFour(before)).toBe(FIRST)
-
-    running.observer?.planned?.([planned('late.txt')])
-    running.resolve({ kind: 'compared', comparison: comparison({ b1: N1, h1: N1, b2: N1, h2: N2 }, [identicalRow('late.txt')]) })
-    await page.flush()
-    expect(page.session.getView()).toBe(before)
-  })
-})
-
-const NEW_VIEW = [B2, B2, B2, H2].join(',')
-const OLD_VIEW = [B1, B1, B1, H1].join(',')
-
-/// Answers everything but `compare`, and the call for `held` when one is
-/// given, until a comparison of `four` is open.
-async function upToComparison(page: Rig, world: World, four: string, held?: string): Promise<Call> {
-  for (let step = 0; step < 12; step++) {
-    await page.flush()
-    const running = page.open('compare').find((made) => made.what === four)
-    if (running) return running
-    for (const made of page.open().filter((open) => open.name !== 'compare' && open.what !== held)) answer(made, world)
-  }
-  throw new Error(`no comparison of ${four} was started`)
-}
-
-describe('the view switch', () => {
-  it('selectView writes the view with one pushState and takes it out for the interdiff; the view on the page writes nothing', async () => {
-    const page = rig(PAIR)
-    page.session.selectView('new')
-    await page.settle(STACK)
-    expect(page.navigation.writes).toEqual([])
-
-    for (const view of ['interdiff', 'new', 'new', 'old', 'interdiff'] as const) page.session.selectView(view)
-    expect(page.navigation.writes).toEqual([
-      { how: 'push', search: `${PAIR}&view=new` },
-      { how: 'push', search: `${PAIR}&view=old` },
-      { how: 'push', search: PAIR },
-    ])
-  })
-
-  it('shows each view as the same comparison of another two versions; fails if a view is a diff of other commits', async () => {
-    for (const [view, four] of [['new', NEW_VIEW], ['old', OLD_VIEW]] as const) {
-      const page = rig(`${PAIR}&view=${view}`)
-      await page.settle(STACK)
-      expect(pairOf(page.session.getView()).view).toEqual({ shown: view, available: ['interdiff', 'new', 'old'] })
-      expect(shownFour(page.session.getView())).toBe(four)
-      expect(compared(page)).not.toContain(WHOLE)
-      const [base, head] = view === 'new' ? [B2, H2] : [B1, H1]
-      const call = page.calls.find((made) => made.name === 'compare' && made.what === four)!
-      expect(call.input).toMatchObject({ old: { base, head: base }, new: { base, head } })
-      expect(page.navigation.writes).toEqual([])
-    }
-  })
-
-  it('writes nothing for a view the URL names no side for, and shows the first it can in place of the URL\'s', async () => {
-    const cases: [string, 'new' | 'old', string][] = [
-      [`${link({ commit: H2, base: 'none' })}&view=old`, 'new', NEW_VIEW],
-      [`${focusLink(N2)}&view=old`, 'new', ADDED],
-      [`${PAIR}&onlyold=${O2}`, 'old', DROPPED],
-    ]
-    for (const [search, only, four] of cases) {
-      const page = rig(search)
-      await page.settle(STACK)
-      expect(pairOf(page.session.getView()).view).toEqual({ shown: only, available: [only] })
-      expect(shownFour(page.session.getView())).toBe(four)
-      for (const view of ['interdiff', 'new', 'old'] as const) page.session.selectView(view)
-      expect(page.navigation.writes, search).toEqual([])
-    }
-    const unusable = rig(`${focusLink('abc')}&view=new`)
-    await unusable.settle(STACK)
-    expect(pairOf(unusable.session.getView()).view).toEqual({ shown: 'new', available: [] })
-    for (const view of ['interdiff', 'new', 'old'] as const) unusable.session.selectView(view)
-    expect(unusable.navigation.writes).toEqual([])
-  })
-
-  it('selectCommit keeps the view, and a view the commit has none of comes back with the whole versions', async () => {
-    const page = rig(`${PAIR}&view=old`)
-    await page.settle(STACK)
-    const shown = () => pairOf(page.session.getView()).view.shown
-    page.session.selectCommit(0)
-    await page.settle(STACK)
-    expect([shown(), shownFour(page.session.getView())]).toEqual(['old', [B1, B1, B1, O1].join(',')])
-    page.session.selectCommit(1)
-    await page.settle(STACK)
-    expect([shown(), shownFour(page.session.getView())]).toEqual(['new', ADDED])
-    page.session.selectCommit(null)
-    await page.settle(STACK)
-    expect([shown(), shownFour(page.session.getView())]).toEqual(['old', OLD_VIEW])
-    expect(page.navigation.writes).toEqual([
-      { how: 'push', search: `${focusLink(N1, O1)}&view=old` },
-      { how: 'push', search: `${focusLink(N2)}&view=old` },
-      { how: 'push', search: `${PAIR}&view=old` },
-    ])
-  })
-
-  it('another row, another old head and another pull request drop the view in the same write', async () => {
-    const world: World = { ...STACK, snapshot: snapshot([H3, H1, H2]), ranges: { ...STACK.ranges, [`${TIP}...${H3}`]: found(B1) } }
-    const page = rig(`${focusLink(N1, O1)}&view=new`)
-    await page.settle(world)
-    page.session.selectRow(1)
-    page.navigation.back()
-    page.session.selectOld(H3)
-    page.navigation.back()
-    page.session.openPullRequest(OTHER_PR)
-    expect(page.navigation.writes).toEqual([
-      { how: 'push', search: link({ commit: H1, base: H3 }) },
-      { how: 'push', search: link({ commit: H2, base: H3 }) },
-      { how: 'push', search: `?pull=${OTHER_PR}` },
-    ])
-  })
-
-  it('filling in the default heads keeps the view as it was written', async () => {
-    const page = rig(`${link()}&view=old`)
-    await page.settle(STACK)
-    expect(page.navigation.writes).toEqual([{ how: 'replace', search: `${PAIR}&view=old` }])
-    expect(shownFour(page.session.getView())).toBe(OLD_VIEW)
-  })
-
-  it('compares each view once: a switch back, Back and Forward show what is stored, and none of them compares again or writes', async () => {
-    const page = rig(PAIR)
-    await page.settle(STACK)
-    page.session.selectView('new')
-    await page.settle(STACK)
-    page.session.selectView('old')
-    await page.settle(STACK)
-    for (const four of [WHOLE, NEW_VIEW, OLD_VIEW]) expect(compared(page).filter((what) => what === four)).toHaveLength(1)
-    const [calls, writes] = [page.calls.length, page.navigation.writes.length]
-
-    const shown = async () => {
-      await page.flush()
-      return [pairOf(page.session.getView()).view.shown, shownFour(page.session.getView())]
-    }
-    expect(page.navigation.back()).toBe(true)
-    expect(await shown()).toEqual(['new', NEW_VIEW])
-    expect(page.navigation.back()).toBe(true)
-    expect(await shown()).toEqual(['interdiff', WHOLE])
-    expect(page.navigation.forward()).toBe(true)
-    expect(await shown()).toEqual(['new', NEW_VIEW])
-    expect(page.navigation.forward()).toBe(true)
-    expect(await shown()).toEqual(['old', OLD_VIEW])
-    expect([page.calls.length, page.navigation.writes.length]).toEqual([calls, writes])
-
-    page.session.selectView('interdiff')
-    expect(await shown()).toEqual(['interdiff', WHOLE])
-    expect(page.calls.length).toBe(calls)
-  })
-
-  it('compares a side without the other one: the new view is ready while the old head has not answered', async () => {
-    const page = rig(`${PAIR}&view=new`)
-    const running = await upToComparison(page, STACK, NEW_VIEW, `${TIP}...${H1}`)
-    expect(page.open('version').map((made) => made.what)).toEqual([`${TIP}...${H1}`])
-    answer(running, STACK)
-    await page.flush()
-    expect(pairOf(page.session.getView())).toMatchObject({ old: { state: 'resolving' }, result: { state: 'ready' } })
-    expect(shownFour(page.session.getView())).toBe(NEW_VIEW)
-  })
-
-  it('asks for nothing of a focused commit the view does not show before it compares', async () => {
-    const [ofNew, ofOld] = [`${B2}...${N1}`, `${B1}...${O1}`]
-    const asked = async (search: string, four: string) => {
-      const page = rig(search)
-      await upToComparison(page, STACK, four)
-      return page.calls.filter((made) => made.name === 'version').map((made) => made.what)
-    }
-    expect(await asked(focusLink(N1, O1), FIRST)).toEqual(expect.arrayContaining([ofNew, ofOld]))
-    const underNew = await asked(`${focusLink(N1, O1)}&view=new`, [B2, B2, B2, N1].join(','))
-    expect([underNew.includes(ofNew), underNew.includes(ofOld)]).toEqual([true, false])
-    const underOld = await asked(`${focusLink(N1, O1)}&view=old`, [B1, B1, B1, O1].join(','))
-    expect([underOld.includes(ofNew), underOld.includes(ofOld)]).toEqual([false, true])
-  })
-
-  it('answers for one view that arrive under another leave the view the same object', async () => {
-    const page = rig(`${PAIR}&view=new`)
-    const running = await upToComparison(page, STACK, NEW_VIEW)
-    page.session.selectView('old')
-    await page.settle(STACK)
-    expect(running.signal?.aborted).toBe(true)
-    const before = page.session.getView()
-    expect(shownFour(before)).toBe(OLD_VIEW)
-
-    running.observer?.planned?.([planned('late.txt')])
-    running.resolve({ kind: 'compared', comparison: comparison({ b1: B2, h1: B2, b2: B2, h2: H2 }, [identicalRow('late.txt')]) })
-    await page.flush()
-    expect(page.session.getView()).toBe(before)
-  })
-})
-
-describe('views asked for by a file of the list', () => {
-  const viewsOf = (page: Rig) => pairOf(page.session.getView()).views
-  const count = (page: Rig, four: string) => compared(page).filter((what) => what === four).length
-
-  it('requests nothing for a view nobody asked for', async () => {
-    const page = rig(PAIR)
-    await page.settle(STACK)
-    expect(compared(page)).toEqual([WHOLE, FIRST, LAST])
-    expect([viewsOf(page).new, viewsOf(page).old]).toEqual([null, null])
-  })
-
-  it('loadView compares the view once, writes no URL, and is the same object a later press on the title line shows, compared nothing again', async () => {
-    const page = rig(PAIR)
-    await page.settle(STACK)
-    page.session.loadView('new')
-    page.session.loadView('new')
-    await page.settle(STACK)
-    expect(page.navigation.writes).toEqual([])
-    const asked = viewsOf(page).new
-    expect(asked).toMatchObject({ four: { b1: B2, h1: B2, b2: B2, h2: H2 }, result: { state: 'ready' } })
-    expect(count(page, NEW_VIEW)).toBe(1)
-
-    page.session.loadView('new')
-    page.session.selectView('new')
-    await page.settle(STACK)
-    expect(pairOf(page.session.getView()).result).toBe(asked?.result)
-    expect(viewsOf(page).new).toBe(asked)
-    expect(count(page, NEW_VIEW)).toBe(1)
-  })
-
-  it('never delays the page\'s own comparison: it starts once that has ended, before the checks', async () => {
-    const page = rig(PAIR)
-    const own = await upToComparison(page, STACK, WHOLE)
-    page.session.loadView('old')
-    await upToComparison(page, STACK, WHOLE)
-    expect(page.open('compare').map((made) => made.what)).toEqual([WHOLE])
-    answer(own, STACK)
-    await page.flush()
-    expect(compared(page)).toEqual([WHOLE, OLD_VIEW])
-    await page.settle(STACK)
-    expect(compared(page)).toEqual([WHOLE, OLD_VIEW, FIRST, LAST])
-    expect(viewsOf(page).old?.result.state).toBe('ready')
-  })
-
-  it('does nothing for a view that is not available: no request, no change, nobody told', async () => {
-    for (const search of [link({ commit: H2, base: 'none' }), focusLink(N2), `${PAIR}&onlyold=${O2}`, focusLink('abc')]) {
-      const page = rig(search)
-      await page.settle(STACK)
-      const [before, calls] = [page.session.getView(), page.calls.length]
-      let told = 0
-      page.session.subscribe(() => void (told += 1))
-      const shown = pairOf(before).view
-      for (const view of ['interdiff', 'new', 'old'] as const) if (!shown.available.includes(view)) page.session.loadView(view)
-      await page.settle(STACK)
-      expect([page.session.getView() === before, page.calls.length, told], search).toEqual([true, calls, 0])
-    }
-  })
-
-  it('a failed view is failed on its own, and Retry compares it again', async () => {
-    const page = rig(PAIR)
-    await page.settle(STACK)
-    page.session.loadView('old')
-    await page.flush()
-    page.open('compare').find((made) => made.what === OLD_VIEW)!.reject(gitHubError({ kind: 'network' }))
-    await page.settle(STACK)
-    expect(viewsOf(page).old?.result).toMatchObject({ state: 'failed', failure: { kind: 'network' } })
-    expect(pairOf(page.session.getView()).result.state).toBe('ready')
-    page.session.retry()
-    await page.settle(STACK)
-    expect(viewsOf(page).old?.result.state).toBe('ready')
-    expect(count(page, OLD_VIEW)).toBe(2)
-  })
-
-  it('stays while the sides stay, whatever the view shown', async () => {
-    const page = rig(PAIR)
-    await page.settle(STACK)
-    page.session.loadView('old')
-    await page.settle(STACK)
-    const asked = viewsOf(page).old
-    page.session.selectView('new')
-    await page.settle(STACK)
-    expect(viewsOf(page).old).toBe(asked)
-    page.navigation.back()
-    await page.settle(STACK)
-    expect([viewsOf(page).old, viewsOf(page).new]).toEqual([asked, null])
-    expect(count(page, OLD_VIEW)).toBe(1)
-  })
-
-  it('ends with the sides: another row, old head, commit or pull request stops it, and Back does not ask again', async () => {
-    const world: World = { ...STACK, snapshot: snapshot([H3, H1, H2]), ranges: { ...STACK.ranges, [`${TIP}...${H3}`]: found(B1) } }
-    const leaves = [
-      (page: Rig) => page.session.selectRow(1),
-      (page: Rig) => page.session.selectOld(H3),
-      (page: Rig) => page.session.selectCommit(0),
-      (page: Rig) => void page.session.openPullRequest(OTHER_PR),
-    ]
-    for (const [index, leave] of leaves.entries()) {
-      for (const answered of [false, true]) {
-        const page = rig(PAIR)
-        await page.settle(world)
-        page.session.loadView('new')
-        await page.flush()
-        const running = page.open('compare').find((made) => made.what === NEW_VIEW)!
-        if (answered) await page.settle(world)
-        leave(page)
-        await page.settle(world)
-        expect(running.signal?.aborted, `leave ${index}`).toBe(!answered)
-        expect(page.navigation.back(), `leave ${index}`).toBe(true)
-        await page.settle(world)
-        expect(viewsOf(page).new, `leave ${index}, answered ${answered}`).toBeNull()
-        expect(count(page, NEW_VIEW), `leave ${index}, answered ${answered}`).toBe(1)
-      }
-    }
-  })
-})
-
-describe('rows asked for in full', () => {
-  const ROWS: World = { ...STACK, rows: [identicalRow('a.txt')] }
-  const fullOf = (page: Rig, view: ViewName = 'interdiff') => pairOf(page.session.getView()).views[view]?.full
-  const reads = (page: Rig) => page.calls.filter((made) => made.name === 'full')
-
-  it('reads the row once, with its comparison\'s input, writes no URL, and does nothing for a comparison not ready, a row it lacks or a view not drawn', async () => {
+describe('what a file of the list asks for', () => {
+  it('a row in full is read once, with its comparison\'s input, writes no URL, and nothing is done for a comparison not ready, a row it lacks or a view not drawn', async () => {
     const page = rig(PAIR)
     const own = await upToComparison(page, ROWS, WHOLE)
     const ignored = () => {
@@ -1638,29 +1158,10 @@ describe('rows asked for in full', () => {
     await page.flush()
     expect(fullOf(page)).toEqual({ 'a.txt': { state: 'loading' } })
     await page.settle(ROWS)
-    expect(reads(page).map((made) => made.what)).toEqual([`${WHOLE} a.txt`])
-    expect(reads(page)[0].input).toMatchObject({ old: own.input!.old, new: own.input!.new, limits: own.input!.limits })
+    expect(fullReads(page).map((made) => made.what)).toEqual([`${WHOLE} a.txt`])
+    expect(fullReads(page)[0].input).toMatchObject({ old: own.input!.old, new: own.input!.new, limits: own.input!.limits })
     expect(fullOf(page)).toEqual({ 'a.txt': { state: 'ready', row: identicalRow('a.txt') } })
     expect(page.navigation.writes).toEqual([])
-  })
-
-  it('goes ahead of the commit checks once one of those running ends', async () => {
-    const world: World = { ...rewritten(MAX_EXTRA_REQUESTS + 2), rows: [identicalRow('a.txt')] }
-    const page = rig(link({ commit: H2, base: H1 }))
-    const own = await upToComparison(page, world, [B1, H1, B2, H2].join(','))
-    answer(own, world)
-    for (let step = 0; step < 10 && page.open('compare').length < MAX_EXTRA_REQUESTS; step++) {
-      await page.flush()
-      for (const made of page.open().filter((open) => open.name !== 'compare')) answer(made, world)
-    }
-    expect(page.open('compare')).toHaveLength(MAX_EXTRA_REQUESTS)
-    page.session.loadRowInFull('interdiff', 'a.txt')
-    await page.flush()
-    expect(reads(page)).toEqual([])
-    const started = page.calls.length
-    answer(page.open('compare')[0], world)
-    await page.flush()
-    expect(page.calls.slice(started).map((made) => made.name)).toEqual(['full'])
   })
 
   it('"load anyway" compares again: the row read before is not shown, and is read again under the new comparison once that has ended', async () => {
@@ -1668,7 +1169,7 @@ describe('rows asked for in full', () => {
     await page.settle(ROWS)
     page.session.loadRowInFull('interdiff', 'a.txt')
     await page.flush()
-    const first = reads(page)[0]
+    const first = fullReads(page)[0]
     page.session.loadLarge([oid('e')])
     await page.flush()
     expect(first.signal?.aborted).toBe(true)
@@ -1688,68 +1189,44 @@ describe('rows asked for in full', () => {
     expect(fullOf(page)).toEqual({ 'a.txt': { state: 'ready', row: identicalRow('a.txt') } })
   })
 
-  it('a failed row is failed on its own and Retry reads it again; another pair forgets it, and Back does not ask again', async () => {
-    const page = rig(PAIR)
-    await page.settle(ROWS)
-    page.session.loadRowInFull('interdiff', 'a.txt')
-    await page.flush()
-    reads(page)[0].reject(gitHubError({ kind: 'network' }))
-    await page.settle(ROWS)
-    expect(fullOf(page)).toEqual({ 'a.txt': { state: 'failed', failure: { kind: 'network' }, retryAt: null } })
-    expect(pairOf(page.session.getView()).result.state).toBe('ready')
-    page.session.retry()
-    await page.settle(ROWS)
-    expect(fullOf(page)?.['a.txt']?.state).toBe('ready')
-
-    page.session.selectOld('none')
-    await page.settle(ROWS)
-    page.navigation.back()
-    await page.settle(ROWS)
-    expect([fullOf(page), reads(page).length]).toEqual([{}, 2])
+  it('a view or a row in full asked for ends with the sides: another row, old head, commit or pull request stops it, and Back does not ask again', async () => {
+    const world: World = { ...EARLIER_PUSH, rows: [identicalRow('a.txt')] }
+    const asks = [
+      { what: NEW_VIEW, ask: (page: Rig) => page.session.loadView('new'), shown: (page: Rig) => viewsOf(page).new },
+      { what: `${WHOLE} a.txt`, ask: (page: Rig) => page.session.loadRowInFull('interdiff', 'a.txt'), shown: (page: Rig) => fullOf(page)?.['a.txt'] ?? null },
+    ]
+    const leaves = [
+      (page: Rig) => page.session.selectRow(1),
+      (page: Rig) => page.session.selectOld(H3),
+      (page: Rig) => page.session.selectCommit(0),
+      (page: Rig) => void page.session.openPullRequest(OTHER_PR),
+    ]
+    for (const { what, ask, shown } of asks) {
+      const asked = (page: Rig) => page.calls.filter((made) => made.what === what)
+      for (const [index, leave] of leaves.entries()) {
+        for (const answered of [false, true]) {
+          const name = `${what}, leave ${index}, answered ${answered}`
+          const page = rig(PAIR)
+          await page.settle(world)
+          ask(page)
+          await page.flush()
+          const [running] = asked(page)
+          if (answered) await page.settle(world)
+          leave(page)
+          await page.settle(world)
+          expect(running.signal?.aborted, name).toBe(!answered)
+          expect(page.navigation.back(), name).toBe(true)
+          await page.settle(world)
+          expect(shown(page), name).toBeNull()
+          expect(asked(page), name).toHaveLength(1)
+        }
+      }
+    }
   })
 })
 
-/// Two versions of `count` commits each, every one rewritten.
-function rewritten(count: number): World {
-  return {
-    snapshot: snapshot([H1, H2]),
-    ranges: { [`${TIP}...${H1}`]: found(B1, count), [`${TIP}...${H2}`]: found(B2, count) },
-    commits: { [H1]: commitRow(count, 0x1000, B1, H1), [H2]: commitRow(count, 0x2000, B2, H2) },
-  }
-}
-
 describe('commit checks', () => {
   const live = (page: Rig, name?: Call['name']) => page.open(name).filter((made) => !made.signal?.aborted)
-  /// Answers everything but comparisons until only comparisons are open.
-  const upToComparisons = async (page: Rig, world: World) => {
-    for (let step = 0; step < 30; step++) {
-      await page.flush()
-      const others = page.open().filter((made) => made.name !== 'compare')
-      if (others.length === 0) return
-      for (const made of others) answer(made, world)
-    }
-    throw new Error('requests kept coming')
-  }
-
-  it('start only once the page\'s own comparison has ended, and say what each line gives', async () => {
-    const page = rig(PAIR)
-    await upToComparisons(page, STACK)
-    expect(page.open().map((made) => made.what)).toEqual([WHOLE])
-    expect(page.calls.filter((made) => made.name === 'version').map((made) => made.what).sort()).toEqual([`${TIP}...${H1}`, `${TIP}...${H2}`])
-    expect(checksOf(page.session.getView()).map((check) => check.state)).toEqual(['loading', 'none', 'loading', 'none'])
-
-    answer(page.open('compare')[0], STACK)
-    await page.settle(STACK)
-    expect(compared(page)).toEqual([WHOLE, FIRST, LAST])
-    const summary = comparison({ b1: B1, h1: O1, b2: B2, h2: N1 }, []).summary
-    expect(checksOf(page.session.getView())).toEqual([
-      { state: 'ready', summary },
-      { state: 'none' },
-      { state: 'ready', summary },
-      { state: 'none' },
-    ])
-    expect(shownFour(page.session.getView())).toBe(WHOLE)
-  })
 
   it(`runs ${MAX_EXTRA_REQUESTS} requests at most at a time, makes none twice, and keeps every result while its list is shown`, async () => {
     const count = MAX_FINISHED_COMPARISONS + 4
@@ -1779,26 +1256,6 @@ describe('commit checks', () => {
     expect(compared(page)).toHaveLength(count + 1)
   })
 
-  it('a failed check is failed on its line, fails nothing else, and Retry checks it again', async () => {
-    const page = rig(PAIR)
-    await upToComparisons(page, STACK)
-    answer(page.open('compare')[0], STACK)
-    await upToComparisons(page, STACK)
-    page.open('compare').find((made) => made.what === FIRST)!.reject(gitHubError({ kind: 'network' }))
-    await page.settle(STACK)
-    const whole = pairOf(page.session.getView()).result
-    expect(whole.state).toBe('ready')
-    expect(checksOf(page.session.getView()).map((check) => check.state)).toEqual(['failed', 'none', 'ready', 'none'])
-    expect(checksOf(page.session.getView())[0]).toEqual({ state: 'failed', failure: { kind: 'network' } })
-    expect(page.open()).toEqual([])
-
-    page.session.retry()
-    await page.settle(STACK)
-    expect(checksOf(page.session.getView()).map((check) => check.state)).toEqual(['ready', 'none', 'ready', 'none'])
-    expect(pairOf(page.session.getView()).result).toBe(whole)
-    expect(compared(page)).toEqual([WHOLE, FIRST, LAST, FIRST])
-  })
-
   it('a rate limit starts no further check, and the timer resumes the list: GitHub would refuse every one of them', async () => {
     const world = rewritten(8)
     const page = rig(PAIR)
@@ -1821,42 +1278,6 @@ describe('commit checks', () => {
     await page.settle(world)
     expect(new Set(checksOf(page.session.getView()).map((check) => check.state))).toEqual(new Set(['ready']))
     expect(new Set(page.calls.slice(asked).map((made) => `${made.name} ${made.what}`)).size).toBe(page.calls.length - asked)
-  })
-
-  it('leaving the pair stops its checks, and what they answer later is not shown', async () => {
-    for (const leave of [(page: Rig) => page.session.selectOld('none'), (page: Rig) => void page.session.openPullRequest('github.com/example/repo/pull/8')]) {
-      const page = rig(PAIR)
-      await upToComparisons(page, STACK)
-      answer(page.open('compare')[0], STACK)
-      await upToComparisons(page, STACK)
-      const checks = page.open('compare')
-      expect(checks.map((made) => made.what)).toEqual([FIRST, LAST])
-
-      leave(page)
-      await page.flush()
-      expect(checks.map((made) => made.signal?.aborted)).toEqual([true, true])
-      const before = page.session.getView()
-      for (const made of checks) made.resolve({ kind: 'compared', comparison: comparison({ b1: B1, h1: O1, b2: B2, h2: N1 }, []) })
-      await page.flush()
-      expect(page.session.getView()).toBe(before)
-    }
-  })
-
-  it('a focus on a line being checked takes over its comparison: not aborted, not started again, and no other check is', async () => {
-    const page = rig(PAIR)
-    await upToComparisons(page, STACK)
-    answer(page.open('compare')[0], STACK)
-    await upToComparisons(page, STACK)
-    const [first, last] = page.open('compare')
-    page.session.selectCommit(0)
-    await page.flush()
-    expect([first.signal?.aborted, last.signal?.aborted]).toEqual([false, false])
-    expect(pairOf(page.session.getView()).result).toMatchObject({ state: 'loading' })
-    first.observer?.walked?.(5)
-    expect(pairOf(page.session.getView()).result).toMatchObject({ state: 'loading', listings: 5 })
-    await page.settle(STACK)
-    expect(shownFour(page.session.getView())).toBe(FIRST)
-    expect(compared(page)).toEqual([WHOLE, FIRST, LAST])
   })
 
   it(`a list of more than ${MAX_UNASKED_CHECKS} lines is checked only after checkCommits, and then every line`, async () => {

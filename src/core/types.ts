@@ -305,6 +305,14 @@ export type RowLabel =
   /// replaced block between the common ends. Still exact. Never on an
   /// identical row, which shows no diff.
   | { readonly kind: 'coarse' }
+  /// Only V2 changed the file: V1 left it as B1 has it, at B1's path. The
+  /// row's diff is then V2's own change. Not when 'added' already says so
+  /// (B2 has no file), nor when a version is empty (its base is its head).
+  | { readonly kind: 'only-new' }
+  /// Only V1 changed the file: V2 left it as B2 has it, at B2's path. The
+  /// row's diff then takes V1's change back. Not when 'removed' already says
+  /// so (H2 has no file), nor when a version is empty.
+  | { readonly kind: 'only-old' }
 
 /// One side's text in a conflict. Which file it is numbered in follows from
 /// the field that holds it (see `ConflictCommon`).

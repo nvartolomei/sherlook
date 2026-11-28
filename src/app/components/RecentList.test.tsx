@@ -9,11 +9,8 @@ function render(recent: readonly RecentPullRequest[]): string {
 }
 
 describe('RecentList', () => {
-  it('draws nothing for an empty list', () => {
+  it('lists each pull request as owner/name#number with its title, linked to this page with that pull request, and draws nothing for none', () => {
     expect(render([])).toBe('')
-  })
-
-  it('lists each pull request as owner/name#number with its title, linked to this page with that pull request', () => {
     const markup = render([
       { url: PR_URL, title: 'Add the thing' },
       { url: 'https://github.com/other/repo.name/pull/12', title: 'Another' },

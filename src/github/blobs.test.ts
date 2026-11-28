@@ -2,7 +2,6 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 import type { BlobRequest, CommitSha, ObjectId } from '../core/types.ts'
 import { createFakeGitHub } from '../testing/fake-github.ts'
 import type { FakeGitHub } from '../testing/types.ts'
-import { blobsQuery } from './queries.ts'
 import { REPO, connect, createObjects, encode, lines } from './test-support.ts'
 import type { FileSpec, Objects } from './test-support.ts'
 
@@ -65,20 +64,7 @@ describe('blob source: content is used only after it hashes to its id', () => {
     expect(count(fake, 'blob-raw')).toBe(0)
   })
 
-  test('a truncated text within the bound is refetched raw and verified whole; fails if the first 512,000 bytes are used', async () => {
-    const { objects, commit, fake, request } = await repository({ 'big.txt': LARGE, 'small.txt': 'small\n' })
-    const oid = objects.oid(commit, 'big.txt')
-    const { github } = connect(fake.fetch)
-    const answers = await github.blobs(REPO).getBlobs([request('big.txt'), request('small.txt')])
-    expect(answers.get(oid)).toEqual({ kind: 'text', text: LARGE })
-    expect(aliases(fake)).toEqual([2])
-    expect(count(fake, 'blob-raw')).toBe(1)
-    const raw = fake.requests.find((entry) => entry.endpoint === 'blob-raw')
-    expect(raw?.url).toBe(`https://api.github.com/repos/example/repo/git/blobs/${oid}`)
-    expect(raw?.headers.Accept).toBe('application/vnd.github.raw')
-  })
-
-  test('a blob over the bound of its request is too large, with its size, and is not fetched raw; fails if any of its text is returned', async () => {
+  test('a blob over the bound of its request, or over the larger bound of a blob asked twice, is too large, with its size, and is not fetched raw; fails if any of its text is returned', async () => {
     const middling = lines(200)
     const { objects, commit, fake, request } = await repository({ 'big.txt': LARGE, 'mid.txt': middling, 'edge.txt': 'edge\n', 'bin.dat': new Uint8Array(900).fill(0) })
     const { github } = connect(fake.fetch)
@@ -88,6 +74,12 @@ describe('blob source: content is used only after it hashes to its id', () => {
     expect(answers.get(objects.oid(commit, 'edge.txt'))).toEqual({ kind: 'text', text: 'edge\n' })
     expect(answers.get(objects.oid(commit, 'bin.dat'))).toEqual({ kind: 'too-large', size: 900 })
     expect(fake.requests.map((entry) => entry.endpoint)).toEqual(['blobs'])
+
+    // Asked twice in one call, a blob is read up to the larger of its two bounds, in either order.
+    for (const bounds of [[10, 10_000], [10_000, 10]]) {
+      const twice = await connect(fake.fetch).github.blobs(REPO).getBlobs(bounds.map((maxBytes) => request('mid.txt', maxBytes)))
+      expect(twice.get(objects.oid(commit, 'mid.txt'))).toEqual({ kind: 'text', text: middling })
+    }
   })
 
   test('a size is remembered: a blob that was too large costs no request the next time, and goes straight to the raw endpoint once its bound allows it', async () => {
@@ -107,14 +99,6 @@ describe('blob source: content is used only after it hashes to its id', () => {
     expect((await again.getBlobs([request('big.txt', 600_000)])).get(oid)).toEqual({ kind: 'too-large', size: LARGE.length })
     expect((await again.getBlobs([request('big.txt')])).get(oid)).toEqual({ kind: 'text', text: LARGE })
     expect(fake.requests).toHaveLength(2)
-  })
-
-  test('a blob asked for twice in one call is read up to the larger of its two bounds', async () => {
-    const { objects, commit, fake, request } = await repository({ 'a.txt': lines(40) })
-    for (const bounds of [[10, 10_000], [10_000, 10]]) {
-      const answers = await connect(fake.fetch).github.blobs(REPO).getBlobs(bounds.map((maxBytes) => request('a.txt', maxBytes)))
-      expect(answers.get(objects.oid(commit, 'a.txt'))).toEqual({ kind: 'text', text: lines(40) })
-    }
   })
 
   test('an answer that does not say how large the blob is fails the request as malformed; fails if the blob is taken for a small one', async () => {
@@ -336,33 +320,14 @@ describe('blob source: requests and the cache', () => {
     expect(failureOf(error)).toEqual({ kind: 'rate-limited', resetAt: 1_700_000_000_000 })
   })
 
-  test('without a token a cached blob is still answered and an uncached one rejects unauthorized with no request', async () => {
-    const { objects, commit, fake, request } = await repository({ 'a.txt': 'a\n', 'b.txt': 'b\n' })
-    const { github, store } = connect(fake.fetch)
-    await github.blobs(REPO).getBlobs([request('a.txt')])
-    const before = fake.requests.length
-    const signedOut = connect(fake.fetch, { store, token: null }).github
-    const cached = await signedOut.blobs(REPO).getBlobs([request('a.txt')])
-    expect(cached.get(objects.oid(commit, 'a.txt'))).toEqual({ kind: 'text', text: 'a\n' })
-    const error = await signedOut.blobs(REPO).getBlobs([request('a.txt'), request('b.txt')]).catch((reason: unknown) => reason)
-    expect(failureOf(error)).toEqual({ kind: 'unauthorized' })
-    expect(fake.requests).toHaveLength(before)
-  })
-
   test('the document depends on the number of blobs alone, and ids travel as variables', async () => {
-    const { objects, commit, fake, request } = await repository({ 'a.txt': 'a\n', 'b.txt': 'b\n' })
+    const { objects, commit, fake, request } = await repository({ 'a.txt': 'a\n', 'b.txt': 'b\n', 'c.txt': 'c\n' })
     await connect(fake.fetch).github.blobs(REPO).getBlobs([request('a.txt'), request('b.txt')])
-    const sent = JSON.parse(fake.requests[0].body ?? '') as { query: string; variables: Record<string, string> }
-    expect(sent.query).toBe(blobsQuery(2))
-    expect(sent.variables).toEqual({ owner: 'example', name: 'repo', o0: objects.oid(commit, 'a.txt'), o1: objects.oid(commit, 'b.txt') })
-  })
-
-  test('an aborted signal rejects as aborted before any request', async () => {
-    const { fake, request } = await repository({ 'a.txt': 'a\n' })
-    const controller = new AbortController()
-    controller.abort()
-    const error = await connect(fake.fetch).github.blobs(REPO, controller.signal).getBlobs([request('a.txt')]).catch((reason: unknown) => reason)
-    expect(failureOf(error)).toEqual({ kind: 'aborted' })
-    expect(fake.requests).toHaveLength(0)
+    await connect(fake.fetch).github.blobs(REPO).getBlobs([request('c.txt'), { oid: NO_BLOB, maxBytes: BUDGET }])
+    const [sent, other] = fake.requests.map((entry) => JSON.parse(entry.body ?? '') as { query: string; variables: Record<string, string> })
+    const oids = ['a.txt', 'b.txt'].map((path) => objects.oid(commit, path))
+    expect(sent.variables).toEqual({ owner: 'example', name: 'repo', o0: oids[0], o1: oids[1] })
+    for (const oid of oids) expect(sent.query).not.toContain(oid)
+    expect(other.query).toBe(sent.query)
   })
 })

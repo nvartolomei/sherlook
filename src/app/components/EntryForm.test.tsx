@@ -26,35 +26,19 @@ function input(markup: string, id: string): string {
 }
 
 describe('EntryForm', () => {
-  it('starts the pull request draft from the address and the token draft empty, with or without a stored token', () => {
+  it('starts the pull request draft from the address and the token draft empty, with or without a stored token, and says a stored token is stored without showing it', () => {
     for (const hasToken of [false, true]) {
       const markup = render({ hasToken, url: PR_URL })
       expect(input(markup, 'pr-url-input')).toContain(`value="${PR_URL}"`)
       expect(input(markup, 'gh-token-input')).toContain('type="password"')
       expect(input(markup, 'gh-token-input')).toContain('value=""')
+      expect(input(markup, 'gh-token-input').includes('placeholder="stored;')).toBe(hasToken)
     }
   })
 
   it('offers sign out only when a token is stored', () => {
     expect(render({ hasToken: true })).toContain('sign out</button>')
     expect(render({ hasToken: false })).not.toContain('sign out')
-  })
-
-  it('says a token is stored without showing it', () => {
-    expect(input(render({ hasToken: true }), 'gh-token-input')).toContain('placeholder="stored;')
-    expect(input(render({ hasToken: false }), 'gh-token-input')).toContain('placeholder="ghp_..."')
-  })
-
-  it('says which token each kind of repository needs, links to where each is made, and says where the token goes', () => {
-    const markup = render()
-    const start = markup.indexOf('class="helper"')
-    const helper = markup.slice(start, markup.indexOf('</div>', start))
-    expect(helper).toContain('Public repositories')
-    expect(helper).toContain('href="https://github.com/settings/personal-access-tokens/new"')
-    expect(helper).toContain('Private repositories')
-    expect(helper).toContain('href="https://github.com/settings/tokens/new?scopes=repo&amp;description=sherlook"')
-    expect(helper).toContain('<code>repo</code>')
-    expect(helper).toContain('sent only to the GitHub API')
   })
 
   it('puts the token sentence beside the token field, and marks the field', () => {

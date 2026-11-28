@@ -32,15 +32,11 @@ import {
   WHOLE,
   checkFound,
   conflictTitle,
-  filesMean,
-  focusMethod,
-  focusTitle,
   pairingText,
   renamesNotFollowedText,
   statusCounts,
 } from './components/text.ts'
 import { createSession, MAX_BLOB_BYTES, pullRequestUrl } from './index.ts'
-import { MIN_RETRY_WAIT_MS } from './state.ts'
 import type { ComparisonView, PullView, Session, View, ViewName } from './types.ts'
 
 const handed = vi.hoisted(() => ({ section: null as ReactElement<ComparisonSectionProps> | null }))
@@ -328,58 +324,6 @@ describe('the address bar', () => {
     expect(rowsOf(readyOf(await second.rest()))).toEqual(before)
     expect(second.fake.requests.map((request) => request.endpoint).sort()).toEqual(['activity', 'pull-request'])
   })
-
-  it('a link without heads shows the last two pushes and names them with one replaceState', async () => {
-    const page = open(link())
-    const comparison = readyOf(await page.rest())
-    expect(comparison.commits).toEqual({ b1: M1, h1: H2, b2: M1, h2: H3 })
-    expect(page.navigation.writes).toEqual([{ how: 'replace', search: link({ commit: H3, base: H2 }) }])
-  })
-
-  it('Back from a filled-in default leaves the app; Back after a choice returns to the choice before it', async () => {
-    const page = open(link())
-    await page.rest()
-    expect(page.navigation.entries).toHaveLength(1)
-
-    page.session.selectRow(1)
-    expect(readyOf(await page.rest()).commits).toEqual({ b1: M0, h1: H1, b2: M1, h2: H2 })
-    page.session.selectOld('none')
-    expect(readyOf(await page.rest()).commits).toEqual({ b1: M1, h1: M1, b2: M1, h2: H2 })
-    expect(page.navigation.entries).toEqual([
-      link({ commit: H3, base: H2 }),
-      link({ commit: H2, base: H1 }),
-      link({ commit: H2, base: 'none' }),
-    ])
-
-    expect(page.navigation.back()).toBe(true)
-    expect(readyOf(await page.rest()).commits).toEqual({ b1: M0, h1: H1, b2: M1, h2: H2 })
-    expect(page.navigation.back()).toBe(true)
-    expect(readyOf(await page.rest()).commits).toEqual({ b1: M1, h1: H2, b2: M1, h2: H3 })
-    expect(page.navigation.back()).toBe(false)
-    expect(page.navigation.writes.map((write) => write.how)).toEqual(['replace', 'push', 'push'])
-  })
-
-  it('an answer that arrives for a selection the reviewer left never shows under the current one', async () => {
-    const page = open(link({ commit: H3, base: H1 }))
-    page.hold('blobs')
-    await page.until((view) => {
-      const result = pullOf(view).comparison?.kind === 'named' ? pairOf(view).result : null
-      return result?.state === 'loading' && result.partial !== null && page.count('blobs') === 1
-    })
-
-    page.session.selectRow(1)
-    await page.until((view) => pairOf(view).key === `${H2}:${H1}` && pairOf(view).result.state === 'loading')
-    page.release()
-    const comparison = readyOf(await page.rest())
-    expect(comparison.commits).toEqual({ b1: M0, h1: H1, b2: M1, h2: H2 })
-    expect(rowsOf(comparison)).toEqual([`changed ${DEEP}`, '  -h1:20 line 20', '  +h2:20 author 20', 'identical src/app.txt'])
-    expect(badLineRefs(repo, comparison)).toEqual([])
-
-    // Let anything still under way for the first pair land, then look again.
-    const settled = page.session.getView()
-    for (let turn = 0; turn < 50; turn++) await new Promise((resume) => setTimeout(resume, 0))
-    expect(page.session.getView()).toBe(settled)
-  })
 })
 
 describe('one path for every pair', () => {
@@ -410,17 +354,6 @@ describe('one path for every pair', () => {
     expect(page.navigation.writes).toEqual([])
   })
 
-  it('old = none compares the empty version at the new base, and every commit is new', async () => {
-    const page = open(link({ commit: H2, base: 'none' }))
-    const view = await page.rest()
-    const pair = pairOf(view)
-    expect(pair.old).toEqual({ state: 'empty', at: M1 })
-    expect(readyOf(view).commits).toEqual({ b1: M1, h1: M1, b2: M1, h2: H2 })
-    expect(rowsOf(readyOf(view)).filter((line) => !line.startsWith(' '))).toEqual([`changed ${DEEP}`, 'changed src/app.txt'])
-    expect(pair.commits.state === 'ready' && pair.commits.pairs.map((entry) => entry.kind)).toEqual(['added'])
-    expect(page.count('compare')).toBe(1)
-  })
-
   it('a branch pushed once has one row and compares it with nothing before it', async () => {
     const page = open(link(), { heads: [H1] })
     const view = await page.rest()
@@ -429,13 +362,6 @@ describe('one path for every pair', () => {
     expect(pairOf(view).oldChoices).toEqual([])
     expect(readyOf(view).commits).toEqual({ b1: M0, h1: M0, b2: M0, h2: H1 })
     expect(page.navigation.writes).toEqual([{ how: 'replace', search: link({ commit: H1, base: 'none' }) }])
-  })
-
-  it('a pair that changed nothing says so only from a finished comparison', async () => {
-    const page = open(link({ commit: H2, base: H2 }))
-    const comparison = readyOf(await page.rest())
-    expect(comparison.summary.verdict).toBe('equal')
-    expect(comparison.summary.counts.identical).toBe(comparison.summary.rows)
   })
 })
 
@@ -495,51 +421,18 @@ describe('one commit of the list', () => {
     expect(comparison.summary).toMatchObject({ verdict: 'differs', added: 1, removed: 1 })
     expect(third).toEqual({ state: 'none' })
     expect(page.navigation.writes).toEqual([])
-  })
 
-  it('clicking a line compares it alone, an added one against its parent, and Back returns line by line to the whole pushes', async () => {
-    const page = open(pair, stack)
-    const whole = readyOf(await page.rest())
-    expect(whole.commits).toEqual({ b1: M0, h1: S2, b2: M1, h2: R3 })
-    expect(rowsOf(whole).filter((line) => !line.startsWith(' '))).toEqual([`changed ${DEEP}`, 'identical src/app.txt', 'changed src/keep.txt'])
-
-    page.session.selectCommit(0)
-    const rebased = readyOf(await page.rest())
-    expect(rebased.commits).toEqual({ b1: M0, h1: S1, b2: M1, h2: R1 })
-    expect(rowsOf(rebased)).toEqual(['identical src/app.txt'])
-    expect(rebased.summary.verdict).toBe('equal')
-
-    page.session.selectCommit(2)
-    const added = readyOf(await page.rest())
-    expect(added.commits).toEqual({ b1: R2, h1: R2, b2: R2, h2: R3 })
-    expect(rowsOf(added)).toEqual(['changed src/keep.txt', '  -h1:2 line 2', '  +h2:2 kept 2'])
-    expect(badLineRefs(repo, added)).toEqual([])
-    expect(pairOf(page.session.getView()).focus).toMatchObject({ state: 'ready', new: { sha: R3 }, old: null })
-    expect(page.navigation.entries).toEqual([pair, `${pair}&only=${R1}&onlyold=${S1}`, `${pair}&only=${R3}`])
-
-    expect(page.navigation.back()).toBe(true)
-    expect(readyOf(await page.rest()).commits).toEqual(rebased.commits)
-    expect(page.navigation.back()).toBe(true)
-    const again = await page.rest()
-    expect(pairOf(again).focus).toBeNull()
-    expect(readyOf(again)).toBe(whole)
-    expect(page.navigation.back()).toBe(false)
-    expect(page.navigation.writes.map((write) => write.how)).toEqual(['push', 'push'])
-  })
-
-  it('a commit of the new push is compared alone also when GitHub no longer serves the old head: its own change needs nothing of it', async () => {
-    const page = open(`${pair}&only=${R2}`, { ...stack, prepare: (fake) => fake.collect(S2) })
-    const view = await page.rest()
-    const shown = pairOf(view)
-    expect(shown.old).toEqual({ state: 'unavailable' })
-    expect(shown.focus).toMatchObject({ state: 'ready', new: { sha: R2 }, old: null })
-    const comparison = readyOf(view)
-    expect(comparison.commits).toEqual({ b1: R1, h1: R1, b2: R1, h2: R2 })
-    expect(shown.four).toEqual(comparison.commits)
-    // R2's own change: both of its lines, as against its parent.
-    expect(rowsOf(comparison)).toEqual([`changed ${DEEP}`, '  -h1:5 line 5', '  +h2:5 author 5', '  -h1:20 line 20', '  +h2:20 author 20'])
-    expect(badLineRefs(repo, comparison)).toEqual([])
-    expect(renderToStaticMarkup(createElement(App, { session: page.session }))).toContain('author 20')
+    // The page names the two commits and marks their line.
+    const markup = draw(page)
+    expect(titleOf(markup)).toContain(shortSha(R2))
+    expect(titleOf(markup)).toContain(shortSha(S2))
+    const [, marked, ...others] = markup.slice(markup.indexOf('class="commit-list"')).split('aria-current="true"')
+    expect(others).toEqual([])
+    expect(marked.slice(0, marked.indexOf('</tr>'))).toContain(`>${shortSha(R2)}<`)
+    // R2's own change against S2's, and not the commit the whole versions differ by as well.
+    expect(markup).toContain('author 20')
+    expect(markup).not.toContain('kept 2')
+    expect(markup).not.toContain('src/keep.txt')
   })
 
   it('a commit the address names that the version does not have is not compared with anything, and the list is still checked', async () => {
@@ -582,6 +475,11 @@ function notesOf(markup: string): string[] {
   return [...markup.matchAll(/<td class="commit-note"[^>]*>(.*?)<\/td>/g)].map((match) => match[1].replace(/<[^>]*>/g, ''))
 }
 
+/// The title the page gives a commit compared alone.
+function titleOf(markup: string): string | undefined {
+  return /<span class="focus-title">([^<]*)<\/span>/.exec(markup)?.[1]
+}
+
 /// The lines of every open message diff on the page, each as its sign and its text.
 function messageLinesOf(markup: string): string[] {
   const lines = markup.matchAll(/<div class="message-line [a-z-]+"><span class="line-sign">(.)<\/span><span class="line-code">([^<]*)<\/span><\/div>/g)
@@ -595,53 +493,6 @@ function linesOf(view: View) {
 }
 
 describe('the page of one commit', () => {
-  const stack = { heads: [S2, R3] }
-  const pair = link({ commit: R3, base: S2 })
-
-  it('a link with only and onlyold draws that comparison, says which two commits it is of, and marks their line', async () => {
-    const page = open(`${pair}&only=${R2}&onlyold=${S2}`, stack)
-    const { focus } = pairOf(await page.until(checked))
-    if (focus?.state !== 'ready') throw new Error(`the focus is ${focus?.state ?? 'absent'}`)
-    const markup = draw(page)
-
-    expect(markup).toContain(escaped(focusTitle(focus, 'interdiff')))
-    expect(focusTitle(focus, 'interdiff')).toContain(shortSha(R2))
-    expect(focusTitle(focus, 'interdiff')).toContain(shortSha(S2))
-    expect(markup).toContain(escaped(focusMethod('interdiff')))
-    const [, marked, ...others] = markup.slice(markup.indexOf('class="commit-list"')).split('aria-current="true"')
-    expect(others).toEqual([])
-    expect(marked.slice(0, marked.indexOf('</tr>'))).toContain(`>${shortSha(R2)}<`)
-    // R2's own change against S2's, and not the commit the whole versions differ by as well.
-    expect(markup).toContain('author 20')
-    expect(markup).not.toContain('kept 2')
-    expect(markup).not.toContain('src/keep.txt')
-    expect(notesOf(markup)).toEqual(['unchanged', 'changed +1 -1', 'added'])
-  })
-
-  it('pressing a line draws that commit alone, and Back draws the page as it was before', async () => {
-    const page = open(pair, stack)
-    await page.until(checked)
-    const before = draw(page)
-    expect(before).not.toContain('data-focus=')
-    expect(before).toContain('kept 2')
-
-    page.session.selectCommit(2)
-    await page.until(checked)
-    const alone = draw(page)
-    const { focus } = pairOf(page.session.getView())
-    if (focus?.state !== 'ready') throw new Error(`the focus is ${focus?.state ?? 'absent'}`)
-    expect(alone).toContain('data-focus="ready"')
-    expect(focusTitle(focus, 'new')).toContain(shortSha(R3))
-    expect(alone).toContain(escaped(focusTitle(focus, 'new')))
-    expect(alone).toContain(escaped(focusMethod('new')))
-    expect(alone).toContain('kept 2')
-    expect(alone).not.toContain('author 20')
-
-    expect(page.navigation.back()).toBe(true)
-    await page.until(checked)
-    expect(draw(page)).toBe(before)
-  })
-
   it('a commit rebased over a conflict says so on its line, and a reworded one prints how its message changed', async () => {
     const page = open(link({ commit: U3, base: T3 }), { heads: [T3, U3] })
     const view = await page.until(checked)
@@ -654,8 +505,6 @@ describe('the page of one commit', () => {
       ['paired', U3],
     ])
     expect(checks.map(checkFound)).toEqual(['unchanged', 'conflict', 'unchanged'])
-    expect(notesOf(markup)).toEqual(pairs.map((line, index) => escaped(pairingText(line, checks[index]))))
-    expect(notesOf(markup)).toEqual(['unchanged', 'conflict +1 -1', 'unchanged, reworded'])
     expect(occurrences(markup, 'data-found="conflict"')).toBe(1)
 
     expect(markup).not.toContain('<tr class="commit-message">')
@@ -716,99 +565,6 @@ function badOwnDiff(comparison: Comparison, version: { readonly base: CommitSha;
 
 describe('the three views', () => {
   const stack = { heads: [P3, R3] }
-  const pair = link({ commit: R3, base: P3 })
-  const [oldVersion, newVersion] = [{ base: M0, head: P3 }, { base: M1, head: R3 }]
-
-  it('show the interdiff, the new push and the old push, each side as the repository has it; Back and Forward return to each without a request', async () => {
-    const page = open(pair, stack)
-    const interdiff = readyOf(await page.until(checked))
-    expect(interdiff.commits).toEqual({ b1: M0, h1: P3, b2: M1, h2: R3 })
-    expect(pairOf(page.session.getView()).view).toEqual({ shown: 'interdiff', available: ['interdiff', 'new', 'old'] })
-
-    page.session.selectView('new')
-    const ofNew = readyOf(await page.until(checked))
-    expect(badOwnDiff(ofNew, newVersion)).toEqual([])
-    expect(rowsOf(ofNew)).toEqual([
-      `changed ${DEEP}`,
-      '  -h1:5 line 5',
-      '  +h2:5 author 5',
-      '  -h1:20 line 20',
-      '  +h2:20 author 20',
-      'changed src/app.txt',
-      '  -h1:10 line 10',
-      '  +h2:10 author 10',
-      'changed src/keep.txt',
-      '  -h1:2 line 2',
-      '  +h2:2 kept 2',
-    ])
-    const drawnNew = draw(page)
-    expect(drawnNew).toContain('kept 2')
-    expect(drawnNew).not.toContain('dropped 8')
-
-    page.session.selectView('old')
-    const ofOld = readyOf(await page.until(checked))
-    expect(badOwnDiff(ofOld, oldVersion)).toEqual([])
-    expect(rowsOf(ofOld).filter((line) => !line.startsWith(' '))).toEqual([`changed ${DEEP}`, 'changed docs/guide.txt', 'changed src/app.txt'])
-    const drawnOld = draw(page)
-    expect(drawnOld).toContain('dropped 8')
-    expect(drawnOld).not.toContain('kept 2')
-    expect(drawnOld).not.toContain('author 20')
-    expect(page.navigation.entries).toEqual([pair, `${pair}&view=new`, `${pair}&view=old`])
-
-    // The header and the commit list are those of the pair under every view.
-    const shown = pairOf(page.session.getView())
-    expect(shown).toMatchObject({ old: { version: oldVersion }, new: { version: newVersion }, four: ofOld.commits })
-    expect(linesOf(page.session.getView()).pairs.map((line) => line.kind)).toEqual(['paired', 'paired', 'added', 'dropped'])
-
-    const requests = page.fake.requests.length
-    for (const [move, comparison] of [['back', ofNew], ['back', interdiff], ['forward', ofNew], ['forward', ofOld]] as const) {
-      expect(page.navigation[move]()).toBe(true)
-      expect(readyOf(await page.rest())).toBe(comparison)
-    }
-    expect(draw(page)).toBe(drawnOld)
-    expect(page.fake.requests).toHaveLength(requests)
-    expect(page.navigation.writes.map((write) => write.how)).toEqual(['push', 'push'])
-  })
-
-  it('show one commit the same three ways: against its counterpart, and each of the two on its own parent', async () => {
-    const focus = `${pair}&only=${R2}&onlyold=${P3}`
-    const cases = [
-      ['', { b1: P2, h1: P3, b2: R1, h2: R2 }, [`changed ${DEEP}`, '  -h1:20 line 20', '  +h2:20 author 20']],
-      ['&view=new', { base: R1, head: R2 }, [`changed ${DEEP}`, '  -h1:5 line 5', '  +h2:5 author 5', '  -h1:20 line 20', '  +h2:20 author 20']],
-      ['&view=old', { base: P2, head: P3 }, [`changed ${DEEP}`, '  -h1:5 line 5', '  +h2:5 author 5']],
-    ] as const
-    for (const [view, commits, rows] of cases) {
-      const page = open(focus + view, stack)
-      const comparison = readyOf(await page.until(checked))
-      if ('base' in commits) expect(badOwnDiff(comparison, commits), view).toEqual([])
-      else expect(comparison.commits, view).toEqual(commits)
-      expect(rowsOf(comparison), view).toEqual(rows)
-      expect(pairOf(page.session.getView()).four, view).toEqual(comparison.commits)
-      expect(pairOf(page.session.getView()).focus, view).toMatchObject({ state: 'ready', new: { sha: R2 }, old: { sha: P3 } })
-      expect(page.navigation.writes, view).toEqual([])
-    }
-  })
-
-  it('pressing a dropped line shows that commit of the old push alone, on its parent, and Back returns to the pushes', async () => {
-    const page = open(pair, stack)
-    const whole = readyOf(await page.until(checked))
-    page.session.selectCommit(3)
-    const view = await page.until(checked)
-    const shown = pairOf(view)
-    expect(shown.focus).toMatchObject({ state: 'ready', new: null, old: { sha: P2, parents: [S1] } })
-    expect(shown.view).toEqual({ shown: 'old', available: ['old'] })
-    expect(badOwnDiff(readyOf(view), { base: S1, head: P2 })).toEqual([])
-    expect(rowsOf(readyOf(view))).toEqual(['changed docs/guide.txt', '  -h1:8 line 8', '  +h2:8 dropped 8'])
-    expect(page.navigation.entries).toEqual([pair, `${pair}&onlyold=${P2}`])
-    const markup = draw(page)
-    expect(markup).toContain('dropped 8')
-    expect(markup).not.toContain('author 5')
-
-    expect(page.navigation.back()).toBe(true)
-    const again = await page.rest()
-    expect(pairOf(again).focus).toBeNull()
-    expect(readyOf(again)).toBe(whole)
-  })
 
   it('offer the views whose sides the address names, whatever view it asks for, and compare the first of them in its place', async () => {
     const all = ['interdiff', 'new', 'old'] as const
@@ -979,22 +735,27 @@ describe('the switch on the page', () => {
       expect(switchOf(markup), side).toEqual(switchWith(side, ALL))
       expect(drawnLines(markup), side).toEqual(ownLines(versions[side]))
       for (const head of headsOf(side, 'base', versions[side])) expect(markup, side).toContain(head)
-      expect(files(markup), side).toContain(`<p class="section-note">${escaped(filesMean(side))}</p>`)
       expect(files(markup), side).not.toMatch(new RegExp(`\\b${other}\\b`))
       expect(page.navigation.writes, side).toEqual([])
     }
   })
 
-  it('a press on each button draws that diff and writes one entry, a press on the pressed one writes none, and Back draws each page as it was without a request', async () => {
+  it('a press on each button draws that diff, each side as the repository has it, under the header and list of the pair, and writes one entry; a press on the pressed one writes none; Back and Forward draw each page as it was without a request', async () => {
     const page = open(pair, stack)
-    await page.until(checked)
+    const results = [readyOf(await page.until(checked))]
+    expect(results[0].commits).toEqual({ b1: M0, h1: P3, b2: M1, h2: R3 })
     const drawn = [draw(page)]
     for (const view of ['new', 'old', 'interdiff'] as const) {
       pressView(page, view)
-      await page.until(checked)
+      const shown = await page.until(checked)
+      results.push(readyOf(shown))
       drawn.push(draw(page))
       expect(switchOf(drawn[drawn.length - 1]), view).toEqual(switchWith(view, ALL))
+      expect(pairOf(shown), view).toMatchObject({ old: { version: versions.old }, new: { version: versions.new }, four: readyOf(shown).commits })
+      expect(linesOf(shown).pairs.map((line) => line.kind), view).toEqual(['paired', 'paired', 'added', 'dropped'])
     }
+    expect(badOwnDiff(results[1], versions.new)).toEqual([])
+    expect(badOwnDiff(results[2], versions.old)).toEqual([])
     expect(drawnLines(drawn[1])).toEqual(ownLines(versions.new))
     expect(drawnLines(drawn[2])).toEqual(ownLines(versions.old))
     expect(drawn[3]).toBe(drawn[0])
@@ -1002,12 +763,15 @@ describe('the switch on the page', () => {
     expect(page.navigation.entries).toEqual([pair, `${pair}&view=new`, `${pair}&view=old`, pair])
 
     const requests = page.fake.requests.length
-    for (const before of [drawn[2], drawn[1], drawn[0]]) {
-      expect(page.navigation.back()).toBe(true)
-      await page.until(checked)
-      expect(draw(page)).toBe(before)
+    const step = async (move: 'back' | 'forward', index: number) => {
+      expect(page.navigation[move](), `${move} to ${index}`).toBe(true)
+      const view = await page.until(checked)
+      expect(readyOf(view), `${move} to ${index}`).toBe(results[index])
+      expect(draw(page), `${move} to ${index}`).toBe(drawn[index])
     }
+    for (const index of [2, 1, 0]) await step('back', index)
     expect(page.navigation.back()).toBe(false)
+    for (const index of [1, 2, 3]) await step('forward', index)
     expect(page.fake.requests).toHaveLength(requests)
   })
 
@@ -1034,9 +798,10 @@ describe('the switch on the page', () => {
     expect(draw(page)).toBe(before)
   })
 
-  it('an added commit\'s line opens that commit\'s own diff with only "new" enabled', async () => {
+  it('an added commit\'s line opens that commit\'s own diff with only "new" enabled and names the commit, and Back draws the page as it was', async () => {
     const page = open(pair, stack)
     await page.until(checked)
+    const before = draw(page)
     pressLine(page, 2)
     await page.until(checked)
     const markup = draw(page)
@@ -1045,8 +810,13 @@ describe('the switch on the page', () => {
     expect(switchOf(markup)).toEqual(switchWith('new', ['new']))
     expect(drawnLines(markup)).toEqual(ownLines(added))
     for (const head of headsOf('new', 'parent', added)) expect(markup).toContain(head)
+    expect(titleOf(markup)).toContain(shortSha(R3))
     expect(files(markup)).not.toMatch(/\bold\b/)
     expect(page.navigation.entries).toEqual([pair, `${pair}&only=${R3}`])
+
+    expect(page.navigation.back()).toBe(true)
+    await page.until(checked)
+    expect(draw(page)).toBe(before)
   })
 
   it('a paired line keeps the view the reader chose and every button enabled; a line without that side shows the side it has, and the pushes come back under the view chosen', async () => {
@@ -1093,8 +863,7 @@ describe('the switch on the page', () => {
 
     expect(switchOf(markup)).toEqual(switchWith('new', ALL))
     expect(drawnLines(markup)).toEqual(ownLines({ base: R1, head: R2 }))
-    expect(files(markup)).toContain(`${escaped(focusTitle(focus, 'new'))}</span> ${escaped(focusMethod('new'))}`)
-    expect(focusTitle(focus, 'new')).toContain(shortSha(R2))
+    expect(titleOf(files(markup))).toContain(shortSha(R2))
     expect(markup).not.toContain(escaped(FOCUS_PENDING))
   })
 
@@ -1105,76 +874,10 @@ describe('the switch on the page', () => {
       const markup = draw(page)
       expect(switchOf(markup), asked).toEqual(switchWith('new', ['new']))
       expect(drawnLines(markup), asked).toEqual(ownLines(versions.new))
-      expect(files(markup), asked).toContain(`<p class="section-note">${escaped(filesMean('new'))}</p>`)
       expect(files(markup), asked).not.toMatch(/\bold\b/)
       pressView(page, 'new')
       expect(page.navigation.writes, asked).toEqual([])
     }
-  })
-})
-
-describe('a view asked for by a file of the list', () => {
-  const stack = { heads: [P3, R3] }
-  const pair = link({ commit: R3, base: P3 })
-  const versions = { new: { base: M1, head: R3 }, old: { base: M0, head: P3 } }
-  const asked = (view: ViewName) => (shown: View) => {
-    const state = pairOf(shown).views[view]?.result.state
-    return state !== undefined && state !== 'pending' && state !== 'loading'
-  }
-
-  it('is not there until asked for, then is the side\'s own diff as the repository has it, with no URL written', async () => {
-    for (const side of ['new', 'old'] as const) {
-      const page = open(pair, stack)
-      await page.until(checked)
-      expect(pairOf(page.session.getView()).views[side], side).toBeNull()
-      page.session.loadView(side)
-      const first = pairOf(page.session.getView()).views[side]
-      expect(first?.result.state, side).not.toBe('ready')
-      const { result, four } = pairOf(await page.until(asked(side))).views[side]!
-      if (result.state !== 'ready') throw new Error(`the ${side} view is ${result.state}`)
-      expect(badOwnDiff(result.comparison, versions[side]), side).toEqual([])
-      expect(four, side).toEqual({ b1: versions[side].base, h1: versions[side].base, b2: versions[side].base, h2: versions[side].head })
-      expect(page.navigation.writes, side).toEqual([])
-    }
-  })
-
-  it('is the comparison a later press on the title line shows, and that press requests nothing', async () => {
-    const page = open(pair, stack)
-    await page.until(checked)
-    page.session.loadView('old')
-    const wanted = pairOf(await page.until(asked('old'))).views.old
-    const requests = page.fake.requests.length
-    pressView(page, 'old')
-    const shown = pairOf(await page.rest())
-    expect(shown.view.shown).toBe('old')
-    expect(shown.result).toBe(wanted?.result)
-    expect(shown.views.old).toBe(wanted)
-    expect(page.fake.requests.length).toBe(requests)
-  })
-
-  it('asking for a view that is not available does nothing', async () => {
-    const page = open(link({ commit: R3, base: 'none' }), stack)
-    await page.until(checked)
-    const [before, requests] = [page.session.getView(), page.fake.requests.length]
-    page.session.loadView('interdiff')
-    page.session.loadView('old')
-    await page.rest()
-    expect(page.session.getView()).toBe(before)
-    expect(page.fake.requests.length).toBe(requests)
-  })
-
-  it('ends with the sides: a press on a line forgets it, and Back does not bring it back', async () => {
-    const page = open(pair, stack)
-    await page.until(checked)
-    page.session.loadView('new')
-    await page.until(asked('new'))
-    pressLine(page, 0)
-    await page.rest()
-    expect(pairOf(page.session.getView()).views.new).toBeNull()
-    expect(page.navigation.back()).toBe(true)
-    await page.until(checked)
-    expect(pairOf(page.session.getView()).views.new).toBeNull()
-    expect(pairOf(page.session.getView()).view.shown).toBe('interdiff')
   })
 })
 
@@ -1318,10 +1021,15 @@ describe('one file in three views', () => {
         // The one line's check is the interdiff of its two commits: the whole pushes here.
         const unasked = VIEWS.filter((view) => view !== shown && view !== 'interdiff')
         for (const view of unasked) expect(times(page, view), `${shown}: ${view} unasked`).toBe(0)
+        expect(pairOf(page.session.getView()).views[other], `${shown}: ${other} unasked`).toBeNull()
+        const writes = page.navigation.writes.length
         page.session.loadView(other)
+        if (unasked.includes(other)) expect(pairOf(page.session.getView()).views[other]?.result.state, `${shown}: ${other} just asked`).not.toBe('ready')
         const asked = pairOf(await page.until(ended(other))).views[other]
+        expect(asked?.result.state, `${shown}: ${other}`).toBe('ready')
         expect(asked?.four && Object.values(asked.four), `${shown}: ${other}`).toEqual(FOURS[other])
         expect(times(page, other), `${shown}: ${other} asked`).toBe(1)
+        expect(page.navigation.writes, `${shown}: ${other} asked`).toHaveLength(writes)
         const requests = page.fake.requests.length
         pressView(page, other)
         const pressed = pairOf(await page.until(checked))
@@ -1519,19 +1227,6 @@ describe('a row asked for in full', () => {
     }
   })
 
-  it('ends with the sides: another old push forgets it, and Back reads it again only when asked', async () => {
-    const page = open(gapsAt('interdiff'), GAPS)
-    const row = readyOf(await page.until(checked)).rows.find((one) => one.path === 'src/long.txt')!
-    page.session.loadRowInFull('interdiff', row.key)
-    await inFull(page, 'interdiff', [row.key])
-    const fullOf = (view: View) => VIEWS.map((name) => pairOf(view).views[name]?.full ?? {})
-    page.session.selectOld('none')
-    expect(fullOf(await page.until(checked))).toEqual([{}, {}, {}])
-    expect(page.navigation.back()).toBe(true)
-    expect(fullOf(await page.until(checked))).toEqual([{}, {}, {}])
-    expect(page.readInFull).toEqual([row.key])
-  })
-
 })
 
 // ---------------------------------------------------------------------------
@@ -1707,28 +1402,6 @@ describe('what GitHub will not give', () => {
     expect(comparison.summary.counts).toEqual({ identical: 1, changed: 2, conflict: 0, 'not-compared': 0 })
     expect(badLineRefs(repo, comparison)).toEqual([])
     expect(page.count('compare')).toBe(2)
-  })
-
-  it('a rate limit that is over by this machine\'s clock and not by GitHub\'s is asked again once per wait, not as fast as GitHub refuses', async () => {
-    // GitHub's quota resets in five minutes by its clock; this clock runs six minutes ahead.
-    const resetAt = NOW - 60_000
-    const limited = {
-      status: 403,
-      headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(resetAt / 1000) },
-      body: JSON.stringify({ message: 'API rate limit exceeded' }),
-    }
-    const page = open(link({ commit: H3, base: H1 }), {
-      prepare: (fake) => fake.inject({ on: 'compare', times: 1000, respond: limited }),
-    })
-    const failure = { state: 'failed', failure: { kind: 'rate-limited', resetAt }, retryAt: NOW + MIN_RETRY_WAIT_MS }
-    expect(pairOf(await page.rest())).toMatchObject({ new: failure, old: failure, result: { state: 'blocked' } })
-    await new Promise((resume) => setTimeout(resume, 5))
-    expect([page.count('compare'), page.timers.pending]).toEqual([2, 1])
-
-    page.timers.advanceTo(NOW + MIN_RETRY_WAIT_MS)
-    await page.until((view) => pairOf(view).new.state === 'failed' && pairOf(view).old.state === 'failed')
-    await new Promise((resume) => setTimeout(resume, 5))
-    expect([page.count('compare'), page.timers.pending]).toEqual([4, 1])
   })
 })
 

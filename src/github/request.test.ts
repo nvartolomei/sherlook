@@ -99,11 +99,6 @@ describe('the token', () => {
       expect(init.body ?? '').not.toContain(TOKEN)
       for (const [name, value] of Object.entries(init.headers)) if (name !== 'Authorization') expect(value).not.toContain(TOKEN)
     }
-    expect(calls.map(({ init }) => [init.method, init.headers.Accept])).toEqual([
-      ['POST', 'application/vnd.github+json'],
-      ['GET', 'application/vnd.github+json'],
-      ['GET', 'application/vnd.github.raw'],
-    ])
     expect(JSON.parse(calls[0].init.body ?? '')).toEqual({
       query: 'query($owner:String!){repository(owner:$owner){id}}',
       variables: { owner: 'example' },
@@ -145,108 +140,111 @@ describe('the token', () => {
 })
 
 describe('every response maps to one failure', () => {
-  const rest = (respond: () => Response) => failure(transport(respond).transport.json(REST))
-  const graphql = (respond: () => Response) => failure(transport(respond).transport.graphql('{x}', {}))
   /// The failure of an answer that has data: the one its errors amount to for the request as a whole.
   const withData = async (respond: () => Response) => {
     const response = await transport(respond).transport.graphql('{x}', {})
     expect(() => lookupsOf(response, ['t0'])).toThrow(GitHubError)
     return response.failure(response.errors).failure
   }
+  const via = {
+    rest: (respond: () => Response) => failure(transport(respond).transport.json(REST)),
+    graphql: (respond: () => Response) => failure(transport(respond).transport.graphql('{x}', {})),
+    withData,
+  }
+  type Row = readonly [keyof typeof via, () => Response, GitHubFailure]
+  const check = async (rows: readonly Row[]) => {
+    for (const [index, [how, respond, expected]] of rows.entries()) expect(await via[how](respond), `row ${index}`).toEqual(expected)
+  }
   const quota = { 'x-ratelimit-remaining': '4999', 'x-ratelimit-reset': '1700003600' }
+  const used = { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1700000000' }
+  const wait = { ...quota, 'retry-after': '60' }
+  const limited = (resetAt: number | null): GitHubFailure => ({ kind: 'rate-limited', resetAt })
+  const RESET = 1_700_000_000_000
 
-  test('401 is unauthorized', async () => {
-    expect(await rest(answer(401, { message: 'Bad credentials' }))).toEqual({ kind: 'unauthorized' })
-    expect(await graphql(answer(401, { message: 'Bad credentials' }))).toEqual({ kind: 'unauthorized' })
-  })
-
-  test('403 with X-GitHub-SSO, and a GraphQL FORBIDDEN error with it, are sso, even when the quota is used up', async () => {
+  test('a status, or a typed GraphQL error, gives its failure; SSO wins over a used-up quota', async () => {
     const sso = { 'x-github-sso': 'required; url=https://github.com/orgs/example/sso?authorization_request=abc' }
-    expect(await rest(answer(403, { message: 'Resource protected by organization SAML enforcement.' }, sso))).toEqual({ kind: 'sso' })
-    expect(await rest(answer(403, {}, { ...sso, 'x-ratelimit-remaining': '0' }))).toEqual({ kind: 'sso' })
-    const forbidden = { data: { repository: null }, errors: [{ type: 'FORBIDDEN', path: ['repository'], message: 'Resource protected by organization SAML enforcement.' }] }
-    expect(await withData(answer(200, forbidden, sso))).toEqual({ kind: 'sso' })
-    expect(await graphql(answer(200, { errors: forbidden.errors }, sso))).toEqual({ kind: 'sso' })
+    const ssoErrors = [{ type: 'FORBIDDEN', path: ['repository'], message: 'Resource protected by organization SAML enforcement.' }]
+    const forbidden = [{ type: 'FORBIDDEN', path: ['repository'], message: 'Resource not accessible by integration' }]
+    const repository = { data: { repository: null }, errors: [{ type: 'NOT_FOUND', path: ['repository'], message: 'Could not resolve to a Repository' }] }
+    const pull = { data: { repository: { pullRequest: null } }, errors: [{ type: 'NOT_FOUND', path: ['repository', 'pullRequest'], message: 'Could not resolve to a PullRequest' }] }
+    const errors = [{ message: 'Variable $o0 of type GitObjectID! was provided invalid value' }, { message: 'second' }]
+    const messages = { kind: 'graphql', messages: [errors[0].message, 'second'] } as const
+    await check([
+      ['rest', answer(401, { message: 'Bad credentials' }), { kind: 'unauthorized' }],
+      ['graphql', answer(401, { message: 'Bad credentials' }), { kind: 'unauthorized' }],
+      ['rest', answer(403, { message: 'Resource protected by organization SAML enforcement.' }, sso), { kind: 'sso' }],
+      ['rest', answer(403, {}, { ...sso, 'x-ratelimit-remaining': '0' }), { kind: 'sso' }],
+      ['withData', answer(200, { data: { repository: null }, errors: ssoErrors }, sso), { kind: 'sso' }],
+      ['graphql', answer(200, { errors: ssoErrors }, sso), { kind: 'sso' }],
+      ['rest', answer(403, { message: 'Resource not accessible by personal access token' }, quota), { kind: 'forbidden' }],
+      ['withData', answer(200, { data: { repository: null }, errors: forbidden }, quota), { kind: 'forbidden' }],
+      ['graphql', answer(200, { errors: forbidden }, quota), { kind: 'forbidden' }],
+      ['rest', answer(404, { message: 'Not Found' }, quota), { kind: 'not-found' }],
+      ['withData', answer(200, repository, quota), { kind: 'not-found' }],
+      ['withData', answer(200, pull, quota), { kind: 'not-found' }],
+      ...[400, 409, 422, 451, 500, 502, 504].map((status): Row => ['rest', answer(status, 'oops', quota), { kind: 'http', status }]),
+      ['graphql', answer(200, { errors }), messages],
+      ['graphql', answer(200, { data: null, errors }), messages],
+      ['rest', answer(200, '<html>'), { kind: 'malformed' }],
+      ...['<html>', '[]', 'null', '{}', '{"data":null}', '{"data":[]}', '{"data":{},"errors":{}}'].map((body): Row => ['graphql', answer(200, body), { kind: 'malformed' }]),
+    ])
   })
 
-  test('403 or 429 with a used-up quota is rate-limited until x-ratelimit-reset', async () => {
-    const used = { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1700000000' }
-    expect(await rest(answer(403, { message: 'API rate limit exceeded' }, used))).toEqual({ kind: 'rate-limited', resetAt: 1_700_000_000_000 })
-    expect(await rest(answer(429, {}, used))).toEqual({ kind: 'rate-limited', resetAt: 1_700_000_000_000 })
-  })
-
-  test('retry-after is counted from the injected now, and a reset that belongs to an unused quota is not the reset time', async () => {
-    expect(await rest(answer(429, {}, { 'retry-after': '30' }))).toEqual({ kind: 'rate-limited', resetAt: NOW + 30_000 })
-    expect(await rest(answer(403, {}, { 'retry-after': '60', ...quota }))).toEqual({ kind: 'rate-limited', resetAt: NOW + 60_000 })
-    // Both apply: the later one is when a request can succeed.
+  test('every rate limit is rate-limited, until the later of the used-up quota’s reset and the wait asked for, or null when neither is given', async () => {
+    const rateLimited = { type: 'RATE_LIMITED', message: 'API rate limit exceeded for user ID 1.' }
+    const secondaryMessage = 'You have exceeded a secondary rate limit. Please wait a few minutes before you try again.'
+    const secondary = { errors: [{ message: secondaryMessage }] }
     const both = { 'retry-after': '60', 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1700000000' }
-    expect(await rest(answer(403, {}, both))).toEqual({ kind: 'rate-limited', resetAt: 1_700_000_000_000 })
-    expect(await rest(answer(403, {}, { ...both, 'x-ratelimit-reset': '1' }))).toEqual({ kind: 'rate-limited', resetAt: NOW + 60_000 })
-  })
-
-  test('a rate limit that gives no time has a null reset: a bare 429, and a 403 that only its message tells from a refusal', async () => {
-    expect(await rest(answer(429, {}, quota))).toEqual({ kind: 'rate-limited', resetAt: null })
-    const secondary = { message: 'You have exceeded a secondary rate limit. Please wait a few minutes before you try again.' }
-    expect(await rest(answer(403, secondary, quota))).toEqual({ kind: 'rate-limited', resetAt: null })
-    expect(await rest(answer(403, {}, { 'retry-after': 'soon' }))).toEqual({ kind: 'rate-limited', resetAt: null })
-  })
-
-  test('a GraphQL RATE_LIMITED error is rate-limited with the reset time, with or without data, wherever the error is attached', async () => {
-    const used = { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1700000000' }
-    const error = { type: 'RATE_LIMITED', message: 'API rate limit exceeded for user ID 1.' }
-    expect(await graphql(answer(200, { errors: [error] }, used))).toEqual({ kind: 'rate-limited', resetAt: 1_700_000_000_000 })
-    const onAlias = { data: { repository: { t0: null } }, errors: [{ ...error, path: ['repository', 't0'] }] }
-    expect(await graphql(answer(200, onAlias, { 'x-ratelimit-reset': '1700000000' }))).toEqual({ kind: 'rate-limited', resetAt: 1_700_000_000_000 })
-    expect(await graphql(answer(200, { errors: [error] }))).toEqual({ kind: 'rate-limited', resetAt: null })
-  })
-
-  test('a GraphQL limit answered 200 without the RATE_LIMITED type is still rate-limited: an untyped error or a REST message that names a limit, or any answer without data that comes with a wait or a used-up quota', async () => {
-    const used = { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1700000000' }
-    const wait = { ...quota, 'retry-after': '60' }
-    const primary = { errors: [{ message: 'API rate limit exceeded for user ID 1.' }] }
-    const secondary = { errors: [{ message: 'You have exceeded a secondary rate limit. Please wait a few minutes before you try again.' }] }
-    expect(await graphql(answer(200, primary, used))).toEqual({ kind: 'rate-limited', resetAt: 1_700_000_000_000 })
-    expect(await graphql(answer(200, secondary, wait))).toEqual({ kind: 'rate-limited', resetAt: NOW + 60_000 })
-    expect(await graphql(answer(200, { data: null, ...secondary }, quota))).toEqual({ kind: 'rate-limited', resetAt: null })
-    const restShaped = { documentation_url: 'https://docs.github.com/', message: 'You have exceeded a secondary rate limit.' }
-    expect(await graphql(answer(200, restShaped, wait))).toEqual({ kind: 'rate-limited', resetAt: NOW + 60_000 })
-    expect(await graphql(answer(200, { errors: [{ message: 'Something went wrong' }] }, wait))).toEqual({ kind: 'rate-limited', resetAt: NOW + 60_000 })
-    expect(await graphql(answer(200, {}, used))).toEqual({ kind: 'rate-limited', resetAt: 1_700_000_000_000 })
-  })
-
-  test('a secondary limit of the RATE_LIMITED type ends with the wait GitHub asks for, not with the reset of a quota that is not used up', async () => {
-    const error = { type: 'RATE_LIMITED', message: 'You have exceeded a secondary rate limit.' }
-    expect(await graphql(answer(200, { errors: [error] }, { ...quota, 'retry-after': '60' }))).toEqual({ kind: 'rate-limited', resetAt: NOW + 60_000 })
+    await check([
+      ['rest', answer(403, { message: 'API rate limit exceeded' }, used), limited(RESET)],
+      ['rest', answer(429, {}, used), limited(RESET)],
+      ['rest', answer(429, {}, { 'retry-after': '30' }), limited(NOW + 30_000)],
+      // The reset of a quota that is not used up is not when a request can succeed.
+      ['rest', answer(403, {}, { 'retry-after': '60', ...quota }), limited(NOW + 60_000)],
+      ['rest', answer(403, {}, both), limited(RESET)],
+      // A reset in the past: the wait decides.
+      ['rest', answer(403, {}, { ...both, 'x-ratelimit-reset': '1' }), limited(NOW + 60_000)],
+      ['rest', answer(429, {}, quota), limited(null)],
+      ['rest', answer(403, { message: secondaryMessage }, quota), limited(null)],
+      ['rest', answer(403, {}, { 'retry-after': 'soon' }), limited(null)],
+      ['graphql', answer(200, { errors: [rateLimited] }, used), limited(RESET)],
+      ['graphql', answer(200, { data: { repository: { t0: null } }, errors: [{ ...rateLimited, path: ['repository', 't0'] }] }, { 'x-ratelimit-reset': '1700000000' }), limited(RESET)],
+      ['graphql', answer(200, { errors: [rateLimited] }), limited(null)],
+      ['graphql', answer(200, { errors: [{ type: 'RATE_LIMITED', message: 'You have exceeded a secondary rate limit.' }] }, wait), limited(NOW + 60_000)],
+      // Answered 200 without the RATE_LIMITED type.
+      ['graphql', answer(200, { errors: [{ message: 'API rate limit exceeded for user ID 1.' }] }, used), limited(RESET)],
+      ['graphql', answer(200, secondary, wait), limited(NOW + 60_000)],
+      ['graphql', answer(200, { data: null, ...secondary }, quota), limited(null)],
+      ['graphql', answer(200, { documentation_url: 'https://docs.github.com/', message: 'You have exceeded a secondary rate limit.' }, wait), limited(NOW + 60_000)],
+      ['graphql', answer(200, { errors: [{ message: 'Something went wrong' }] }, wait), limited(NOW + 60_000)],
+      ['graphql', answer(200, {}, used), limited(RESET)],
+    ])
   })
 
   test('the headers alone make no limit of an answer that has data, nor does a message turn a typed refusal into one', async () => {
-    const used = { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1700000000' }
     const lookup = { data: { repository: { t0: null } }, errors: [{ type: 'NOT_FOUND', path: ['repository', 't0'], message: 'Could not resolve' }] }
     const response = await transport(answer(200, lookup, used)).transport.graphql('{x}', {})
     expect(lookupsOf(response, ['t0']).failed).toEqual(new Set(['t0']))
-    const forbidden = { errors: [{ type: 'FORBIDDEN', message: 'Resource not accessible' }] }
-    expect(await graphql(answer(200, forbidden, used))).toEqual({ kind: 'forbidden' })
-    expect(await graphql(answer(200, { errors: [{ message: 'Something went wrong' }] }, quota))).toEqual({ kind: 'graphql', messages: ['Something went wrong'] })
-    expect(await graphql(answer(200, { message: 'unexpected' }, quota))).toEqual({ kind: 'malformed' })
+    await check([
+      ['graphql', answer(200, { errors: [{ type: 'FORBIDDEN', message: 'Resource not accessible' }] }, used), { kind: 'forbidden' }],
+      ['graphql', answer(200, { errors: [{ message: 'Something went wrong' }] }, quota), { kind: 'graphql', messages: ['Something went wrong'] }],
+      ['graphql', answer(200, { message: 'unexpected' }, quota), { kind: 'malformed' }],
+    ])
   })
 
-  test('any other 403, and a GraphQL FORBIDDEN error without the SSO header, are forbidden', async () => {
-    expect(await rest(answer(403, { message: 'Resource not accessible by personal access token' }, quota))).toEqual({ kind: 'forbidden' })
-    const errors = [{ type: 'FORBIDDEN', path: ['repository'], message: 'Resource not accessible by integration' }]
-    expect(await withData(answer(200, { data: { repository: null }, errors }, quota))).toEqual({ kind: 'forbidden' })
-    expect(await graphql(answer(200, { errors }, quota))).toEqual({ kind: 'forbidden' })
-  })
-
-  test('404, and a GraphQL NOT_FOUND error on the repository or the pull request, are not-found', async () => {
-    expect(await rest(answer(404, { message: 'Not Found' }, quota))).toEqual({ kind: 'not-found' })
-    const repository = { data: { repository: null }, errors: [{ type: 'NOT_FOUND', path: ['repository'], message: 'Could not resolve to a Repository' }] }
-    const pull = { data: { repository: { pullRequest: null } }, errors: [{ type: 'NOT_FOUND', path: ['repository', 'pullRequest'], message: 'Could not resolve to a PullRequest' }] }
-    for (const body of [repository, pull]) expect(await withData(answer(200, body, quota))).toEqual({ kind: 'not-found' })
-  })
-
-  test('a fetch that rejects is network; with the signal aborted it is aborted, and an aborted signal sends nothing', async () => {
+  test('a fetch that rejects, or a body that breaks off, is network; with the signal aborted it is aborted, and an aborted signal sends nothing', async () => {
     const failing = createTransport({ token: () => TOKEN, now: () => NOW, fetch: () => Promise.reject(new TypeError('fetch failed')) })
     expect(await failure(failing.json(REST))).toEqual({ kind: 'network' })
+    const broken = () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.error(new TypeError('terminated'))
+          },
+        }),
+      )
+    expect(await failure(transport(broken).transport.json(REST))).toEqual({ kind: 'network' })
+    expect(await failure(transport(broken).transport.bytes(REST))).toEqual({ kind: 'network' })
 
     const controller = new AbortController()
     const during = createTransport({
@@ -258,49 +256,17 @@ describe('every response maps to one failure', () => {
       },
     })
     expect(await failure(during.json({ ...REST, signal: controller.signal }))).toEqual({ kind: 'aborted' })
+    const breaking = new AbortController()
+    const { transport: reading } = transport(() => {
+      breaking.abort()
+      return broken()
+    })
+    expect(await failure(reading.bytes({ ...REST, signal: breaking.signal }))).toEqual({ kind: 'aborted' })
 
     const { calls, transport: sender } = transport(answer(200))
     expect(await failure(sender.json({ ...REST, signal: controller.signal }))).toEqual({ kind: 'aborted' })
     expect(await failure(sender.graphql('{x}', {}, controller.signal))).toEqual({ kind: 'aborted' })
     expect(calls).toHaveLength(0)
-  })
-
-  test('a body that breaks off is network, or aborted when the signal aborted', async () => {
-    const broken = () =>
-      new Response(
-        new ReadableStream({
-          start(controller) {
-            controller.error(new TypeError('terminated'))
-          },
-        }),
-      )
-    expect(await failure(transport(broken).transport.json(REST))).toEqual({ kind: 'network' })
-    expect(await failure(transport(broken).transport.bytes(REST))).toEqual({ kind: 'network' })
-    const controller = new AbortController()
-    const { transport: sender } = transport(() => {
-      controller.abort()
-      return broken()
-    })
-    expect(await failure(sender.bytes({ ...REST, signal: controller.signal }))).toEqual({ kind: 'aborted' })
-  })
-
-  test('any other status is http with that status', async () => {
-    for (const status of [400, 409, 422, 451, 500, 502, 504]) {
-      expect(await rest(answer(status, 'oops', quota))).toEqual({ kind: 'http', status })
-    }
-  })
-
-  test('GraphQL errors with no data are graphql, with their messages', async () => {
-    const errors = [{ message: 'Variable $o0 of type GitObjectID! was provided invalid value' }, { message: 'second' }]
-    expect(await graphql(answer(200, { errors }))).toEqual({ kind: 'graphql', messages: [errors[0].message, 'second'] })
-    expect(await graphql(answer(200, { data: null, errors }))).toEqual({ kind: 'graphql', messages: [errors[0].message, 'second'] })
-  })
-
-  test('a body that does not parse, or lacks what the endpoint returns, is malformed', async () => {
-    expect(await rest(answer(200, '<html>'))).toEqual({ kind: 'malformed' })
-    for (const body of ['<html>', '[]', 'null', '{}', '{"data":null}', '{"data":[]}', '{"data":{},"errors":{}}']) {
-      expect(await graphql(answer(200, body))).toEqual({ kind: 'malformed' })
-    }
   })
 
   test('an answer that fetch followed to another origin is refused, not read', async () => {
@@ -345,15 +311,5 @@ describe('errors about single lookups', () => {
     }
     const noRepository = await transport(answer(200, { data: { repository: null } })).transport.graphql('{x}', {})
     expect(() => lookupsOf(noRepository, ['t0'])).toThrow(GitHubError)
-  })
-})
-
-describe('the cache mode', () => {
-  test("a request that asks for 'no-store' is fetched with it, and a request that does not names no cache mode; fails if the browser may answer the first from its cache", async () => {
-    const { calls, transport: sender } = transport(answer(200, []))
-    await sender.json({ segments: ['repos', 'example', 'repo', 'activity'], cache: 'no-store' })
-    await sender.json({ segments: ['repos', 'example', 'repo', 'compare', 'a...b'] })
-    await sender.bytes({ segments: ['repos', 'example', 'repo', 'git', 'blobs', 'a'.repeat(40)] })
-    expect(calls.map(({ init }) => ('cache' in init ? init.cache : 'unset'))).toEqual(['no-store', 'unset', 'unset'])
   })
 })

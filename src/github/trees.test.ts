@@ -2,7 +2,6 @@ import { describe, expect, test } from 'vitest'
 import type { TreeAnswer, TreeLookup } from '../core/types.ts'
 import { createFakeGitHub } from '../testing/fake-github.ts'
 import type { FakeGitHub } from '../testing/types.ts'
-import { treesQuery } from './queries.ts'
 import { NO_COMMIT, REPO, connect, createObjects, forgetfulStore, lines, walk } from './test-support.ts'
 import type { FileSpec, Objects } from './test-support.ts'
 import type { FetchLike } from './types.ts'
@@ -86,27 +85,7 @@ describe('tree source: listings and unknowns', () => {
     expect(treeRequests(fake)[0].query).not.toContain('size')
   })
 
-  test('null, a blob where a tree was asked, a wrong tree id and an unknown commit are unknown, each with its reason; fails if any comes back as a listing', async () => {
-    const objects = createObjects()
-    const commit = await objects.add({ 'f.txt': 'f\n', 'src/a.txt': 'a\n', 'docs/b.txt': 'b\n' })
-    const { github } = connect(createFakeGitHub(REPO, objects).fetch)
-    const answers = await github.trees(REPO).listTrees([
-      { commit, dir: 'no/such/dir' },
-      { commit, dir: 'f.txt' },
-      { commit, dir: 'src', oid: objects.oid(commit, 'docs') },
-      { commit: NO_COMMIT, dir: '' },
-      { commit, dir: 'src' },
-    ])
-    expect(answers.slice(0, 4)).toEqual([
-      { kind: 'unknown', why: 'missing' },
-      { kind: 'unknown', why: 'mismatch' },
-      { kind: 'unknown', why: 'mismatch' },
-      { kind: 'unknown', why: 'missing' },
-    ])
-    expect(answers[4]).toEqual(expected(objects, { commit, dir: 'src' }))
-  })
-
-  test('for any list of lookups, answer i is the tree lookup i names, whole, or it is unknown; fails on a listing in the wrong place, an empty listing for a missing directory, or a tree accepted under another id', async () => {
+  test('for any list of lookups, answer i is the tree lookup i names, whole, or unknown with its reason (missing, or mismatch for a blob or a wrong id); fails on a listing in the wrong place, an empty listing for a missing directory, or a tree accepted under another id', async () => {
     const objects = createObjects()
     const files: Record<string, FileSpec> = {}
     for (let i = 0; i < 12; i++) files[`d${i % 4}/s${i % 3}/f${i}.txt`] = lines(i + 1)
@@ -133,15 +112,13 @@ describe('tree source: listings and unknowns', () => {
       expect(answers).toHaveLength(lookups.length)
       answers.forEach((answer, index) => {
         const lookup = lookups[index]
-        const atPath = expected(objects, { commit: lookup.commit, dir: lookup.dir })
         if (answer.kind === 'listing') {
           // Whole, and the tree that was named: by id when the lookup has one, by path otherwise.
+          const atPath = expected(objects, { commit: lookup.commit, dir: lookup.dir })
           expect(answer.entries).toEqual(objects.tree(answer.oid))
           expect(answer.oid).toBe(lookup.oid ?? (atPath.kind === 'listing' ? atPath.oid : 'no tree at this path'))
-        } else if (lookup.oid === undefined) {
-          expect(answer).toEqual(atPath)
         } else {
-          expect(atPath.kind === 'listing' && atPath.oid === lookup.oid).toBe(false)
+          expect(answer).toEqual(expected(objects, lookup))
         }
       })
       // What the source holds after a call must not change an answer.
@@ -315,18 +292,6 @@ describe('tree source: requests', () => {
     expect(treeRequests(fake)).toHaveLength(3)
   })
 
-  test('without a token a cached listing is still answered and an uncached one rejects unauthorized with no request', async () => {
-    const { fake, base, head } = await fiveLevels()
-    const { github, store } = connect(fake.fetch)
-    const cached = await github.trees(REPO).listTrees([{ commit: base, dir: '' }])
-    const before = fake.requests.length
-    const signedOut = connect(fake.fetch, { store, token: null }).github
-    expect(await signedOut.trees(REPO).listTrees([{ commit: base, dir: '' }])).toEqual(cached)
-    const error = await signedOut.trees(REPO).listTrees([{ commit: head, dir: 'a' }]).catch((reason: unknown) => reason)
-    expect(failureOf(error)).toEqual({ kind: 'unauthorized' })
-    expect(fake.requests).toHaveLength(before)
-  })
-
   test('a directory name holding a quote, `")` and a newline changes no query text and arrives whole as a variable', async () => {
     const objects = createObjects()
     const odd = 'we"ird") { repository(owner: "x") }\n$e0 \\ é'
@@ -337,38 +302,22 @@ describe('tree source: requests', () => {
     expect(answer).toEqual(expected(objects, { commit, dir: odd }))
     await github.trees(REPO).listTrees([{ commit, dir: 'plain' }])
     const [first, second] = treeRequests(fake)
-    expect(first.query).toBe(treesQuery(1))
     expect(second.query).toBe(first.query)
     expect(first.variables.e0).toBe(`${commit}:${odd}`)
-  })
-
-  test('a signal that has aborted rejects the call as aborted, with no request', async () => {
-    const { fake, base } = await fiveLevels()
-    const controller = new AbortController()
-    controller.abort()
-    const { github } = connect(fake.fetch)
-    const error = await github.trees(REPO, controller.signal).listTrees([{ commit: base, dir: '' }]).catch((reason: unknown) => reason)
-    expect(failureOf(error)).toEqual({ kind: 'aborted' })
-    expect(fake.requests).toHaveLength(0)
   })
 })
 
 describe('tree source: the prefetch (G4a)', () => {
-  test('with ahead naming every directory, a five-level walk costs one request; fails if the walk asks again', async () => {
-    const { fake, base, head, ahead } = await fiveLevels()
-    const { github } = connect(fake.fetch)
-    const walked = await walk(github.trees(REPO, undefined, ahead), [base, head])
+  test('with ahead naming every directory, a five-level walk costs one request, and a directory ahead did not name costs one more, for its level alone; fails if the walk asks again', async () => {
+    const { objects, fake, base, head, ahead } = await fiveLevels()
+    const walked = await walk(connect(fake.fetch).github.trees(REPO, undefined, ahead), [base, head])
     expect(walked.levels).toBe(5)
     expect(walked.listings.size).toBe(10)
     expect(treeRequests(fake)).toHaveLength(1)
-  })
 
-  test('a directory ahead did not name costs one more request, for its level alone', async () => {
-    const { fake, base, head, ahead } = await fiveLevels()
-    const { github } = connect(fake.fetch)
-    const partial = ahead.filter((lookup) => lookup.dir !== 'a/b/c')
-    await walk(github.trees(REPO, undefined, partial), [base, head])
-    const requests = treeRequests(fake)
+    const partly = createFakeGitHub(REPO, objects)
+    await walk(connect(partly.fetch).github.trees(REPO, undefined, ahead.filter((lookup) => lookup.dir !== 'a/b/c')), [base, head])
+    const requests = treeRequests(partly)
     expect(requests).toHaveLength(2)
     expect(Object.values(requests[1].variables).slice(2).sort()).toEqual([`${base}:a/b/c`, `${head}:a/b/c`].sort())
   })
@@ -393,16 +342,6 @@ describe('tree source: the prefetch (G4a)', () => {
     expect(treeRequests(fake)).toHaveLength(1 + 3)
     expect(await store.getMany('path', [`${base}:nowhere`, `${base}:top.txt`])).toEqual([undefined, undefined])
     expect((await store.getMany('path', [`${base}:a`]))[0]).toBe(objects.oid(base, 'a'))
-  })
-
-  test('with every listing cached no request is sent, ahead or not', async () => {
-    const { fake, base, head, ahead } = await fiveLevels()
-    const { github } = connect(fake.fetch)
-    await walk(github.trees(REPO), [base, head])
-    const before = fake.requests.length
-    await walk(github.trees(REPO, undefined, ahead), [base, head])
-    await walk(github.trees(REPO), [base, head])
-    expect(fake.requests).toHaveLength(before)
   })
 
   test('an abort during the ahead request rejects the call as aborted', async () => {

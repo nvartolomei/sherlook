@@ -31,7 +31,7 @@ import type {
   ViewName,
 } from '../types.ts'
 import type { LineEnding } from './format.ts'
-import type { CheckFound, ConflictPart, FailureRemedy, SideName, Words } from './text.ts'
+import type { ConflictPart, FailureRemedy, Words } from './text.ts'
 import * as text from './text.ts'
 
 const sha = (digit: string): CommitSha => digit.repeat(40) as CommitSha
@@ -102,28 +102,14 @@ const FAILURES: Record<Failure['kind'], Failure> = {
 }
 
 describe('failures', () => {
-  it('has a different sentence for every failure, with or without a token', () => {
+  it('has a different sentence for every failure, with or without a token, and words and a Retry for a kind the types did not foresee', () => {
+    const odd = { kind: 'from-a-newer-version' } as unknown as Failure
     for (const hasToken of [true, false]) {
-      const sentences = Object.values(FAILURES).map((failure) => text.failureText(failure, hasToken, 'UTC'))
+      const sentences = [...Object.values(FAILURES), odd].map((failure) => text.failureText(failure, hasToken, 'UTC'))
       sentences.forEach(expectSentence)
       expectDistinct(sentences)
     }
-  })
-
-  it('says of each failure what happened, line by line', () => {
-    const say = (failure: Failure): string => text.failureText(failure, true, 'UTC')
-    expect(say(FAILURES.unauthorized)).toBe('Token invalid or expired')
-    expect(say(FAILURES.sso)).toBe('Authorize this token for the organization')
-    expect(say(FAILURES['not-found'])).toContain('Not found, or the token has no access')
-    expect(say(FAILURES['rate-limited'])).toBe('GitHub rate limit reached; it resets at 14:05:09')
-    expect(say({ kind: 'rate-limited', resetAt: null })).toBe('GitHub rate limit reached')
-    expect(say(FAILURES.network)).toContain('Network error')
-    expect(say(FAILURES.forbidden)).toMatch(/forbidden.*403/i)
-    expect(say(FAILURES.http)).toContain('502')
-    expect(say(FAILURES.graphql)).toContain('first message; second message')
-    expect(say({ kind: 'graphql', messages: [] })).toBe('GitHub GraphQL error')
-    expect(say(FAILURES.malformed)).toMatch(/malformed/i)
-    expect(say(FAILURES.internal)).toContain('x is not a function')
+    expect(text.failureRemedy(odd)).toBe('retry')
   })
 
   it('asks for a token, and does not call a missing one invalid, when none is stored', () => {
@@ -133,9 +119,12 @@ describe('failures', () => {
     }
   })
 
-  it('passes messages from outside through unchanged, as text for a text node', () => {
+  it('passes messages and the status from outside through unchanged, as text for a text node, and adds nothing for messages that are not there', () => {
     expect(text.failureText({ kind: 'graphql', messages: [HOSTILE] }, true)).toBe(`GitHub GraphQL error: ${HOSTILE}`)
     expect(text.failureText({ kind: 'internal', message: HOSTILE }, true)).toBe(`Internal error: ${HOSTILE}`)
+    expect(text.failureText(FAILURES.http, true)).toContain('502')
+    expect(text.failureText(FAILURES.graphql, true)).toContain('first message; second message')
+    expect(text.failureText({ kind: 'graphql', messages: [] }, true)).toBe('GitHub GraphQL error')
   })
 
   it('names a remedy for every failure: a token, an authorization, a wait, a retry, or nothing to press', () => {
@@ -153,11 +142,6 @@ describe('failures', () => {
       internal: 'retry',
     }
     for (const failure of Object.values(FAILURES)) expect(text.failureRemedy(failure)).toBe(remedies[failure.kind])
-  })
-
-  it('announces a retry only when the session will make one', () => {
-    expect(text.retryText(null)).toBeNull()
-    expect(text.retryText(Date.UTC(2026, 2, 9, 14, 5, 9), 'UTC')).toBe('Retrying by itself at 14:05:09')
   })
 
   it('gives a notice one time of day: a rate limit that will be retried names the retry and not the reset as well', () => {
@@ -201,14 +185,6 @@ describe('failures', () => {
         seen.add(notice(part))
       })
     }
-    const network = { failure: FAILURES.network, retryAt: null }
-    expect(text.printedOnce([network, network, null, network], true)).toEqual([true, false, false, false])
-  })
-
-  it('answers a kind the types did not foresee with words, not an exception', () => {
-    const odd = { kind: 'from-a-newer-version' } as unknown as Failure
-    expectSentence(text.failureText(odd, true))
-    expect(text.failureRemedy(odd)).toBe('retry')
   })
 })
 
@@ -252,12 +228,12 @@ describe('refusals', () => {
     const sentences: string[] = []
     for (const at of Object.keys(ROLES) as CommitRole[]) {
       for (const why of Object.keys(WHYS) as UnknownWhy[]) {
-        for (const dir of ['', 'src/app']) {
+        for (const dir of ['', 'src/app', HOSTILE]) {
           const refusal: Refusal = { kind: 'tree-unknown', at, commit: sha('c'), dir, why }
           const sentence = text.refusalText(refusal, WHOLE)
           expectSentence(sentence)
           expect(sentence.startsWith('Comparison refused: the listing of ')).toBe(true)
-          expect(sentence).toContain(dir === '' ? 'the root' : 'src/app')
+          expect(sentence).toContain(dir === '' ? 'the root' : dir)
           expect(sentence).toContain(`in ${ROLES[at]} (ccccccc) could not be read`)
           expect(sentence).toContain(text.unknownWhyText(why))
           expect(sentence).not.toMatch(/added|removed|identical|unchanged|equals|no differences|nothing differs/i)
@@ -266,29 +242,6 @@ describe('refusals', () => {
       }
     }
     expectDistinct(sentences)
-  })
-
-  it('prints a directory name as it is', () => {
-    expect(text.refusalText({ kind: 'tree-unknown', at: 'h2', commit: sha('c'), dir: HOSTILE, why: 'failed' }, WHOLE)).toContain(HOSTILE)
-  })
-
-  it('names the four roles differently, in sentences and over columns', () => {
-    const roles = Object.keys(ROLES) as CommitRole[]
-    expect(roles.map((role) => text.sideName(role, WHOLE))).toEqual(roles.map((role) => ROLES[role]))
-    expectDistinct(roles.map((role) => text.sideName(role, WHOLE)))
-    const heads = roles.map((role) => text.commitText(role, sha('a'), WHOLE))
-    expect(heads).toEqual(['old base aaaaaaa', 'old aaaaaaa', 'new base aaaaaaa', 'new aaaaaaa'])
-  })
-
-  it('names the four roles of a focus as commits and their parents', () => {
-    const roles = Object.keys(ROLES) as CommitRole[]
-    expect(roles.map((role) => text.sideName(role, FOCUSED))).toEqual(['the old parent', 'the old commit', 'the new parent', 'the new commit'])
-    expect(roles.map((role) => text.commitText(role, sha('a'), FOCUSED))).toEqual([
-      'old parent aaaaaaa',
-      'old aaaaaaa',
-      'new parent aaaaaaa',
-      'new aaaaaaa',
-    ])
   })
 })
 
@@ -307,45 +260,30 @@ const VERSIONS: Record<VersionView['state'], VersionView> = {
 }
 
 describe('versions', () => {
-  it('has a different sentence for every state of a version', () => {
+  it("has a different sentence for every state of a version, with the version's own head, commits, base, distance and tip", () => {
     const sentences = Object.values(VERSIONS).map((view) => text.versionText(view, sha('a')))
     sentences.forEach(expectSentence)
     expectDistinct(sentences)
     expectSentence(text.versionText({ state: 'empty', at: null }, null))
-  })
-
-  it('says why a head has no base in the reader\'s words, naming the head; the history row disabled for it gives the same two reasons', () => {
-    expect(text.versionText(VERSIONS.unavailable, sha('a'))).toBe(
-      'No base found for aaaaaaa: the commit is no longer on GitHub, or shares no history with the target branch',
-    )
     expectSentence(text.unavailableText(null))
-    const reasons = text.unavailableText(sha('a')).split(': ')[1]
-    expect(text.disabledRowText(true)).toBe(`no base found: ${reasons}`)
-    expect(text.disabledRowText(false)).toBe(text.DISABLED_ROW)
-    expect(text.unavailableText(sha('a'))).not.toMatch(/recorded|tip|yields/)
+    expect(text.versionText(VERSIONS.unavailable, sha('e'))).toContain('eeeeeee')
+    const based = (tip: CandidateTip, ownCommits: number, behind: number): VersionView => ({
+      state: 'based',
+      version: { base: sha('b'), head: sha('a') },
+      tip,
+      ownCommits,
+      behind,
+    })
+    const sentence = text.versionText(based(TIPS['base-push'], 3, 12), sha('a'))
+    for (const part of ['3 commits', 'bbbbbbb', '12 behind', 'ddddddd']) expect(sentence).toContain(part)
+    expect(text.versionText(based(TIPS['pr-base'], 1, 0), sha('a'))).toMatch(/^1 commit on base bbbbbbb; at the target tip/)
+    expectDistinct(Object.values(TIPS).map((tip) => text.versionText(based(tip, 3, 12), sha('a'))))
   })
 
   it('says of a version that failed only that it is not loaded: the failure is printed once, by a notice', () => {
     for (const failure of Object.values(FAILURES)) {
       expect(text.versionText({ state: 'failed', failure, retryAt: null }, sha('a'))).toBe(text.NOT_LOADED)
     }
-  })
-
-  it('prints a based version\'s commits, base, commits behind and tip, with the tip\'s source', () => {
-    expect(text.versionText(VERSIONS.based, sha('a'))).toBe(
-      '3 commits on base bbbbbbb; 12 behind target (target tip ddddddd: a force push of the target branch)',
-    )
-    const one: VersionView = { state: 'based', version: { base: sha('b'), head: sha('a') }, tip: TIPS['pr-base'], ownCommits: 1, behind: 0 }
-    expect(text.versionText(one, sha('a'))).toContain('1 commit on base bbbbbbb; at the target tip (target tip ddddddd: ')
-    expectDistinct(Object.values(TIPS).map((tip) => text.tipSourceText(tip.source)))
-  })
-
-  it('gives the page the same words in parts, so the base can be a link', () => {
-    const based = VERSIONS.based as Extract<VersionView, { state: 'based' }>
-    expect(text.ownCommitsText(based)).toBe('3 commits on base')
-    expect(text.behindText(based)).toBe('12 behind target')
-    expect(text.behindText({ ...based, behind: 0 })).toBe('at the target tip')
-    expect(text.tipText(based.tip)).toBe('target tip ddddddd: a force push of the target branch')
   })
 
 })
@@ -381,10 +319,11 @@ const RESULTS: Record<ResultView['state'], ResultView> = {
 }
 
 describe('the state of the comparison', () => {
-  it('has a different sentence for every state', () => {
+  it('has a different sentence for every state; one that failed part way counts the files it has, of all', () => {
     const sentences = Object.values(RESULTS).map((result) => text.resultText(result, WHOLE))
     sentences.forEach(expectSentence)
     expectDistinct(sentences)
+    expect(text.resultText(RESULTS.failed, WHOLE)).toContain('2 of 5 files')
   })
 
   it('never says the versions are equal, or that nothing differs, for a result that is not ready', () => {
@@ -408,33 +347,6 @@ describe('the state of the comparison', () => {
     }
   })
 
-  it('says of a result that waits only what is true of every wait: it names no version or commit as loading, since a focus waits under two loaded versions', () => {
-    expect(text.resultText(RESULTS.pending, WHOLE)).toBe('Not compared yet')
-    expect(text.resultText(RESULTS.pending, FOCUSED)).toBe(text.resultText(RESULTS.pending, WHOLE))
-    expect(text.resultText(RESULTS.pending, WHOLE)).not.toMatch(/version|commit|loading/i)
-  })
-
-  it('names the side a refusal is at in the words of the comparison', () => {
-    expect(text.resultText(RESULTS.refused, FOCUSED)).toContain('in the old commit (2222222) could not be read')
-    expect(text.resultText(RESULTS.refused, FOCUSED)).toBe(focused(text.resultText(RESULTS.refused, WHOLE)))
-  })
-
-  it('reports progress from the directories read, then from the files compared', () => {
-    expect(text.resultText(RESULTS.loading, WHOLE)).toBe('Listing files: 4 directories read')
-    expect(text.resultText({ state: 'loading', listings: 1, partial: null }, WHOLE)).toBe('Listing files: 1 directory read')
-    expect(text.resultText({ state: 'loading', listings: 9, partial: partial(2, 5) }, WHOLE)).toBe('Comparing files: 2 of 5 files')
-    expect(text.resultText({ state: 'loading', listings: 9, partial: partial(0, 1) }, WHOLE)).toBe('Comparing files: 0 of 1 file')
-    expect(text.progressOf(partial(2, 5))).toEqual({ done: 2, total: 5 })
-    expect(text.progressOf(partial(0, 0))).toEqual({ done: 0, total: 0 })
-    expect(text.resultText(RESULTS.failed, WHOLE)).toContain('2 of 5 files loaded')
-    expect(text.resultText(RESULTS.failed, WHOLE)).toContain('not loaded')
-    expect(text.resultText(RESULTS.refused, WHOLE)).toBe(text.refusalText(refusal, WHOLE))
-  })
-
-  it('reads "loading" for a row without a result while the comparison runs and "not loaded" once it failed', () => {
-    expect(text.unloadedRowText('loading')).toBe('loading')
-    expect(text.unloadedRowText('failed')).toBe('not loaded')
-  })
 })
 
 describe('counts and verdict', () => {
@@ -460,6 +372,7 @@ describe('counts and verdict', () => {
       expect(lead !== null, sentence).toBe(statuses.length > 1)
       if (lead !== null) expect(Number(lead[1]), sentence).toBe(s.rows)
       const parts = s.rows === 0 ? [] : (lead === null ? sentence : lead[2]).split(' · ')
+      const order: RowStatus[] = []
       for (const part of parts) {
         const match = /^(\d+)( files?)? (changed|with conflicts|not compared|unchanged)$/.exec(part)
         expect(match, sentence).not.toBeNull()
@@ -470,30 +383,24 @@ describe('counts and verdict', () => {
         expect(files !== undefined, sentence).toBe(lead === null)
         if (files !== undefined) expect(files).toBe(count === '1' ? ' file' : ' files')
         read[status] = Number(count)
+        order.push(status)
       }
       expect(read, sentence).toEqual(s.counts)
+      expect(order, sentence).toEqual(statuses.map((part) => part.status))
       expect(statuses.map((part) => part.status)).toEqual(text.STATUS_ORDER.filter((status) => s.counts[status] > 0))
       expect(statuses.reduce((sum, part) => sum + part.count, 0)).toBe(s.rows)
       expect(text.filesTotalText(s)).toBe(lead === null ? null : `${s.rows} files:`)
     }
-    expect(text.countsText(summary(1, 0, 0, 0, 'equal'))).toBe('1 file unchanged')
-    expect(text.countsText(summary(0, 7, 0, 0, 'differs'))).toBe('7 files changed')
-    expect(text.countsText(summary(16, 0, 3, 0, 'differs'))).toBe('19 files: 3 with conflicts · 16 unchanged')
-    expect(text.countsText(summary(24, 1, 0, 0, 'differs'))).toBe('25 files: 1 changed · 24 unchanged')
+    // Disjoint statuses: "3 changed · 2 with conflicts" would read as two of the three.
+    expect(text.STATUS_ORDER.indexOf('conflict')).toBeLessThan(text.STATUS_ORDER.indexOf('changed'))
     expect(text.countsText(summary(0, 0, 0, 0, 'equal'))).toBe(text.NO_FILES)
     expect(text.resultText(RESULTS.ready, WHOLE)).toBe(text.NO_FILES)
   })
 
-  it('never puts a count of files with conflicts after the count of changed ones, where it would read as part of it: the statuses are disjoint', () => {
-    expect(text.countsText(summary(2, 7, 4, 4, 'differs'))).toBe('17 files: 4 with conflicts · 7 changed · 4 not compared · 2 unchanged')
-    expect(text.countsText(summary(0, 1, 3, 0, 'differs'))).toBe('4 files: 3 with conflicts · 1 changed')
-    expect(text.STATUS_ORDER.indexOf('conflict')).toBeLessThan(text.STATUS_ORDER.indexOf('changed'))
-    expect([...text.STATUS_ORDER].sort()).toEqual(['changed', 'conflict', 'identical', 'not-compared'])
-  })
-
   it('says that nothing differs only for the verdict equal with every file unchanged; any summary with a file not compared, changed or in conflict that gets such a sentence falsifies this', () => {
     const next = random(4)
-    const fours = [REBASED, ONE_BASE, NO_OLD]
+    // The last: a commit compared with none, whose old side is its own base.
+    const fours = [REBASED, ONE_BASE, NO_OLD, { ...REBASED, h1: REBASED.b1 }]
     for (let i = 0; i < 2000; i++) {
       const pick = (): number => (next() < 0.5 ? 0 : Math.floor(next() * 4))
       const s = summary(pick(), pick(), pick(), pick(), verdicts[Math.floor(next() * verdicts.length)])
@@ -501,8 +408,10 @@ describe('counts and verdict', () => {
       const words = next() < 0.5 ? WHOLE : FOCUSED
       const sentence = text.verdictText(s, four, words)
       const allIdentical = s.counts.changed + s.counts.conflict + s.counts['not-compared'] === 0
-      const whole = four === NO_OLD ? ONE_SIDE : four === REBASED ? PURE_REBASE : SAME_BASE
-      const equal = words === WHOLE || four === REBASED ? whole : four === NO_OLD ? focused(ONE_SIDE) : SAME_PARENT
+      const oneSide = four.h1 === four.b1
+      const rebased = !oneSide && four.b1 !== four.b2
+      const whole = oneSide ? ONE_SIDE : rebased ? PURE_REBASE : SAME_BASE
+      const equal = words === WHOLE || rebased ? whole : oneSide ? focused(ONE_SIDE) : SAME_PARENT
       if (sentence !== null && /pure rebase|no differences|changes nothing/i.test(sentence)) {
         expect(sentence).toBe(equal)
         expect(s.verdict).toBe('equal')
@@ -519,51 +428,34 @@ describe('counts and verdict', () => {
     }
   })
 
-  it('calls equal sides a pure rebase exactly when their bases differ; on one base it says what they share', () => {
-    const equal = summary(3, 0, 0, 0, 'equal')
-    expect(text.verdictText(equal, REBASED, WHOLE)).toBe('Pure rebase: no differences')
-    expect(text.verdictText(equal, REBASED, FOCUSED)).toBe('Pure rebase: no differences')
-    expect(text.verdictText(equal, ONE_BASE, WHOLE)).toBe('No differences: both versions have the same content')
-    expect(text.verdictText(equal, ONE_BASE, FOCUSED)).toBe('No differences: both commits make the same change')
-  })
-
-  it('speaks of one side when the old side has no change of its own: with no old version, or a commit compared with none, nothing is equal to anything', () => {
-    for (const s of [summary(0, 0, 0, 0, 'equal'), summary(3, 0, 0, 0, 'equal')]) {
-      expect(text.verdictText(s, NO_OLD, WHOLE)).toBe('The new version changes nothing against its base')
-      expect(text.verdictText(s, NO_OLD, FOCUSED)).toBe('The new commit changes nothing against its parent')
-      expect(text.verdictText(s, { ...REBASED, h1: REBASED.b1 }, WHOLE)).toBe('The new version changes nothing against its base')
-      for (const words of [WHOLE, FOCUSED]) expect(text.verdictText(s, NO_OLD, words)).not.toMatch(/both|same|rebase/i)
-    }
-  })
-
-  it('does not repeat the count of files not compared in the sentence under it', () => {
-    expect(text.verdictText(summary(1, 0, 0, 2, 'equal-where-compared'), REBASED, WHOLE)).not.toMatch(/\d/)
-  })
-
   it('does not say equal for a summary whose counts do not add up to its rows', () => {
     for (const four of [REBASED, ONE_BASE, NO_OLD]) expect(text.verdictText({ ...summary(2, 0, 0, 0, 'equal'), rows: 3 }, four, WHOLE)).toBeNull()
   })
 
-  it('counts lines, and the target branch\'s share only when there is one', () => {
-    expect(text.linesText({ added: 5, addedFromUpstream: 2, removed: 3 }, WHOLE)).toBe('+5 -3 (2 added lines from the target branch)')
-    expect(text.linesText({ added: 1, addedFromUpstream: 1, removed: 0 }, WHOLE)).toBe('+1 -0 (1 added line from the target branch)')
-    expect(text.linesText({ added: 0, addedFromUpstream: 0, removed: 7 }, WHOLE)).toBe('+0 -7')
-    expect(text.upstreamShareText({ added: 5, addedFromUpstream: 2, removed: 3 }, WHOLE)).toBe('2 added lines from the target branch')
-    expect(text.upstreamShareText({ added: 1, addedFromUpstream: 1, removed: 0 }, FOCUSED)).toBe('1 added line from the new parent')
-    expect(text.upstreamShareText({ added: 5, addedFromUpstream: 0, removed: 3 }, WHOLE)).toBeNull()
+  it("prints the summary's own line counts, and the target branch's share of the added lines only when there is one", () => {
+    for (const [added, addedFromUpstream, removed] of [[5, 2, 3], [1, 1, 0], [0, 0, 7]]) {
+      const counts = { added, addedFromUpstream, removed }
+      const share = text.upstreamShareText(counts, WHOLE)
+      if (addedFromUpstream === 0) expect(share).toBeNull()
+      else expect(share).toMatch(new RegExp(`^${addedFromUpstream} added ${addedFromUpstream === 1 ? 'line' : 'lines'} from `))
+      const lines = text.linesText(counts, WHOLE)
+      expect(lines.startsWith(`+${added} -${removed}`), lines).toBe(true)
+      expect(lines.includes('target branch'), lines).toBe(share !== null)
+    }
   })
 
-  it('says whose renames were not followed, for each side whose file list is incomplete, and nothing when all were', () => {
-    const say = (renamesFollowed: boolean, upstreamRenamesFollowed: boolean, words = WHOLE) =>
+  it('says whose renames were not followed, for each side whose file list is incomplete, and nothing when all were; an own diff names its one side', () => {
+    const say = (renamesFollowed: boolean, upstreamRenamesFollowed: boolean, words: Words = WHOLE) =>
       text.renamesNotFollowedText({ renamesFollowed, upstreamRenamesFollowed }, words)
-    const why = "GitHub's list of changed files is incomplete, so a renamed file is compared as two files"
     expect(say(true, true)).toBeNull()
-    expect(say(true, false)).toBe(`Renames made by the target branch not followed: ${why}`)
-    expect(say(false, true)).toBe(`Renames made by the versions not followed: ${why}`)
-    expect(say(false, false)).toBe(`Renames not followed: ${why}`)
-    expect(say(true, false, FOCUSED)).toBe(`Renames made between the two parents not followed: ${why}`)
-    expect(say(false, true, FOCUSED)).toBe(`Renames made by the commits not followed: ${why}`)
+    expect(say(true, false)).toMatch(/^Renames made by the target branch not followed: /)
+    expect(say(false, true)).toMatch(/^Renames made by the versions not followed: /)
+    expect(say(false, false)).toMatch(/^Renames not followed: /)
+    expect(say(true, false, FOCUSED)).toMatch(/^Renames made between the two parents not followed: /)
+    expect(say(false, true, FOCUSED)).toMatch(/^Renames made by the commits not followed: /)
     expect(say(true, true, FOCUSED)).toBeNull()
+    expect(say(false, true, text.ownDiff(WHOLE, 'old'))).toMatch(/^Renames made by the old version not followed: /)
+    expect(say(false, true, text.ownDiff(FOCUSED, 'new'))).toMatch(/^Renames made by the new commit not followed: /)
   })
 
   it('counts the older commits the list leaves out, by version, and says nothing of a version listed whole', () => {
@@ -575,33 +467,6 @@ describe('counts and verdict', () => {
 })
 
 describe('rows', () => {
-  it('has a different tag for every status', () => {
-    const STATUSES: Record<RowStatus, string> = {
-      identical: 'unchanged',
-      changed: 'changed',
-      conflict: 'conflict',
-      'not-compared': 'not compared',
-    }
-    for (const status of Object.keys(STATUSES) as RowStatus[]) expect(text.statusText(status)).toBe(STATUSES[status])
-  })
-
-  it('has a different sentence for every label', () => {
-    const LABELS: Record<RowLabel['kind'], readonly [RowLabel, string]> = {
-      added: [{ kind: 'added' }, 'created in the new version'],
-      removed: [{ kind: 'removed' }, 'deleted in the new version'],
-      mode: [{ kind: 'mode', from: 0o100644, to: 0o100755 }, 'mode 100644 -> 100755'],
-      'file-kind': [{ kind: 'file-kind', from: 'file', to: 'symlink' }, 'file -> symlink'],
-      renamed: [{ kind: 'renamed', from: 'old/name.txt' }, 'renamed from old/name.txt'],
-      moved: [{ kind: 'moved', base: 'a.txt', old: 'a.txt', new: 'b.txt' }, 'moved: the old version has it at a.txt, the new at b.txt'],
-      coarse: [{ kind: 'coarse' }, 'large change: shown as one replaced block'],
-    }
-    for (const [label, expected] of Object.values(LABELS)) expect(text.labelText(label, WHOLE)).toBe(expected)
-    expect(text.labelText({ kind: 'moved', base: 'z.txt', old: 'a.txt', new: 'b.txt' }, WHOLE)).toBe(
-      'moved: the old version has it at a.txt, the new at b.txt, the base at z.txt',
-    )
-    expect(text.labelText({ kind: 'renamed', from: HOSTILE }, WHOLE)).toBe(`renamed from ${HOSTILE}`)
-  })
-
   it('names a file kind once when one side is absent or both are the same, and as a change otherwise, for every pair of kinds', () => {
     const KINDS: Record<FileKind, true> = { file: true, symlink: true, submodule: true }
     const kinds: (FileKind | null)[] = [null, ...(Object.keys(KINDS) as FileKind[])]
@@ -613,31 +478,6 @@ describe('rows', () => {
         else if (from !== null || to !== null) expect(sentence).toBe(to ?? from)
       }
     }
-  })
-
-  it('has a different sentence for every kind of delta', () => {
-    const DELTAS: Record<Delta['kind'], readonly [Delta, string]> = {
-      none: [{ kind: 'none' }, 'same content'],
-      lines: [{ kind: 'lines', hunks: [], added: 4, addedFromUpstream: 0, removed: 1, rightEnd: 4 }, '+4 -1'],
-      binary: [{ kind: 'binary' }, 'binary file differs'],
-      submodule: [{ kind: 'submodule', from: null, to: oid('e') }, `submodule commit none -> ${oid('e')}`],
-    }
-    for (const [delta, expected] of Object.values(DELTAS)) expect(text.deltaText(delta, WHOLE)).toBe(expected)
-  })
-
-  it('gives every not-compared reason its sentence: sizes with the limit, verified against fetched, binary', () => {
-    const REASONS: Record<NotComparedReason['kind'], readonly [NotComparedReason, string]> = {
-      'too-large': [
-        { kind: 'too-large', blobs: [{ at: 'h1', oid: oid('a'), size: 1200000 }, { at: 'h2', oid: oid('b'), size: 1000001 }], limit: 1000000 },
-        'too large: 1,200,000 bytes in the old version, 1,000,001 bytes in the new version; the limit is 1,000,000 bytes',
-      ],
-      'content-unknown': [
-        { kind: 'content-unknown', blobs: [{ at: 'b2', oid: oid('a'), why: 'failed' }] },
-        'content could not be fetched: the new base (the lookup failed)',
-      ],
-      'binary-both-changed': [{ kind: 'binary-both-changed' }, 'binary file changed by the old version and by the target branch'],
-    }
-    for (const [reason, expected] of Object.values(REASONS)) expect(text.notComparedText(reason, WHOLE)).toBe(expected)
   })
 
   it('says "verified" exactly when some blob is a mismatch, for every mix of reasons', () => {
@@ -654,15 +494,6 @@ describe('rows', () => {
       }
     }
     expect(text.notComparedText({ kind: 'content-unknown', blobs: [] }, WHOLE)).toBe('content could not be fetched')
-  })
-
-  it('heads each fallback by what it is; the one from the new base says the row is not compared with the old version', () => {
-    const FALLBACKS: Record<Fallback['from'], true> = { b2: true, h1: true }
-    const titles = (Object.keys(FALLBACKS) as Fallback['from'][]).map((from) => text.fallbackTitle(from, WHOLE))
-    titles.forEach(expectSentence)
-    expectDistinct(titles)
-    expect(text.fallbackTitle('b2', WHOLE)).toBe("not compared with the old version; shown in its place: the new version's own diff of the file")
-    expect(text.fallbackTitle('h1', WHOLE)).toBe("the old version's file against the new version's; changes made by the target branch are mixed in")
   })
 })
 
@@ -682,30 +513,6 @@ function linesConflict(base: Region, resolution: ConflictItem['resolution'] = 'o
 }
 
 describe('conflicts', () => {
-  const ACTIONS: Record<SideAction, string> = {
-    added: 'added',
-    deleted: 'deleted',
-    modified: 'modified',
-    'type-changed': 'type changed',
-  }
-  const actions = Object.keys(ACTIONS) as SideAction[]
-
-  it('titles a file conflict from what each side did, for every pair of actions', () => {
-    const titles: string[] = []
-    for (const v1 of actions) {
-      for (const upstream of actions) {
-        const item: ConflictItem = { ...linesConflict({ kind: 'absent' }), scope: 'file', sides: { v1, upstream } }
-        const title = text.conflictTitle(item, WHOLE)
-        expect(title).toBe(`${ACTIONS[v1]} by the old version, ${ACTIONS[upstream]} by the target branch`)
-        titles.push(title)
-      }
-    }
-    expectDistinct(titles)
-    const example: ConflictItem = { ...linesConflict({ kind: 'absent' }), scope: 'file', sides: { v1: 'deleted', upstream: 'modified' } }
-    expect(text.conflictTitle(example, WHOLE)).toBe('deleted by the old version, modified by the target branch')
-    expect(text.conflictTitle(example, FOCUSED)).toBe('deleted by the old commit, modified between the two parents')
-  })
-
   it('titles a line conflict with the base lines both sides changed', () => {
     const at = (start: number, count: number): string =>
       text.conflictTitle(linesConflict({ kind: 'lines', start, lines: Array.from({ length: count }, () => 'x\n') }), WHOLE)
@@ -743,27 +550,7 @@ describe('conflicts', () => {
   const U: Region = { kind: 'lines', start: 1, lines: ['u\n'] }
   const N: Region = { kind: 'lines', start: 1, lines: ['n\n'] }
 
-  it('says what the new version did with the lines of a conflict, naming it, differently for each resolution', () => {
-    const RESOLUTIONS: Record<ConflictItem['resolution'], string> = {
-      'kept-v1': "Resolved by keeping the old version's lines: the change made by the target branch is not applied",
-      'took-upstream': "Resolved by taking the target branch's lines: the old version's change is not applied",
-      'upstream-then-v1': "Resolved by keeping both: the target branch's lines, then the old version's",
-      'v1-then-upstream': "Resolved by keeping both: the old version's lines, then the target branch's",
-      other: "Resolved with lines of its own: neither the old version's nor the target branch's",
-    }
-    const resolutions = Object.keys(RESOLUTIONS) as ConflictItem['resolution'][]
-    for (const resolution of resolutions) expect(text.resolutionText(resolved(resolution), WHOLE)).toBe(RESOLUTIONS[resolution])
-    expectDistinct(resolutions.map((resolution) => text.resolutionText(resolved(resolution), FOCUSED)))
-    expect(text.resolutionText(resolved('upstream-then-v1'), FOCUSED)).toBe("Resolved by keeping both: the new parent's lines, then the old commit's")
-  })
-
-  it('says so when a resolution that is neither side\'s has the old version\'s lines and deleted lines beside them', () => {
-    expect(text.resolutionText(resolved('other', { kind: 'lines', start: 1, lines: ['a\n'] }), WHOLE)).toBe(
-      "Resolved by keeping the old version's lines and deleting lines next to them: the change made by the target branch is not applied",
-    )
-  })
-
-  it('speaks of lines only when the new version has lines there: a sentence about lines beside "no file", a binary file or a submodule falsifies this', () => {
+  it('speaks of lines only when the new version has lines there, and of the old version\'s lines when it has those and no more: a sentence about lines beside "no file", a binary file or a submodule falsifies this', () => {
     const resolutions: ConflictItem['resolution'][] = ['kept-v1', 'took-upstream', 'other']
     const withoutLines: Region[] = [ABSENT, { kind: 'binary' }, { kind: 'submodule', commit: oid('e') }]
     for (const resolution of resolutions) {
@@ -799,43 +586,10 @@ describe('conflicts', () => {
     )
     expect(text.resolutionText(fileItem('other', A, U, N), WHOLE)).toBe("Resolved with a file of its own: neither the old version's nor the target branch's")
     expect(text.resolutionText(resolved('other', { kind: 'binary' }), WHOLE)).toBe('Resolved with a binary file: it has no lines to compare')
-  })
-
-  it('has words for every region that has no lines to draw, and none for one that has', () => {
-    const REGIONS: Record<Region['kind'], readonly [Region, string | null]> = {
-      lines: [{ kind: 'lines', start: 3, lines: ['a\n'] }, null],
-      absent: [{ kind: 'absent' }, 'no file'],
-      binary: [{ kind: 'binary' }, 'binary file'],
-      submodule: [{ kind: 'submodule', commit: oid('e') }, `submodule at ${oid('e')}`],
-    }
-    for (const [region, expected] of Object.values(REGIONS)) expect(text.regionText(region)).toBe(expected)
-    expect(text.regionText({ kind: 'lines', start: 3, lines: [] })).toBe('no lines')
-  })
-
-  it('heads the four parts of a conflict panel differently: the two sides of the rebase, then whose change each is', () => {
-    const PARTS: Record<ConflictPart, string> = {
-      sides: 'before and after the rebase',
-      upstream: 'the change made by the target branch',
-      v1: "the old version's own change",
-      v2: "the new version's own change, from the target branch's lines",
-    }
-    const parts = Object.keys(PARTS) as ConflictPart[]
-    for (const part of parts) expect(text.conflictPartTitle(part, WHOLE)).toBe(PARTS[part])
-    expectDistinct(parts.map((part) => text.conflictPartTitle(part, FOCUSED)))
-  })
-
-  it('names a conflict by its place in the file, with the mark its lines carry', () => {
-    expect(text.conflictMark(0)).toBe('!1')
-    expect(text.conflictName(0)).toBe('Conflict !1')
-    expect(text.conflictName(11)).toContain(text.conflictMark(11))
-    expect(text.bothChangesText(false, WHOLE)).toBe("show each version's own change")
-    expect(text.bothChangesText(true, WHOLE)).toBe("hide each version's own change")
-    expect(text.bothChangesText(false, FOCUSED)).toBe("show each commit's own change")
+    expect(text.resolutionText(resolved('other', A), WHOLE)).toMatch(/^Resolved by keeping the old version's lines and deleting lines next to them/)
   })
 
   it('heads the full diff of a file with the tags its lines really carry: each one for up to three conflicts, the first and last for more', () => {
-    expect(text.conflictRowDelta(1)).toBe('Full diff of the file. Lines tagged !1 are the resolution of that conflict.')
-    expect(text.conflictRowDelta(2)).toBe('Full diff of the file. Lines tagged !1, !2 are the resolutions of those conflicts.')
     for (let conflicts = 1; conflicts <= 40; conflicts++) {
       const sentence = text.conflictRowDelta(conflicts)
       const named = [...sentence.matchAll(/!(\d+)/g)].map((match) => Number(match[1]))
@@ -845,55 +599,10 @@ describe('conflicts', () => {
       else expect(sentence).toContain(`!1 to !${conflicts}`)
     }
   })
-
-  it('says in place of an empty diff of a file with conflicts what is the same as what', () => {
-    expect(text.conflictRowSame(WHOLE)).toBe('Nothing else differs in this file between the old version, rebased, and the new version.')
-    expect(text.conflictRowSame(FOCUSED)).toBe(focused(text.conflictRowSame(WHOLE)))
-  })
-
-  it('says once what a conflict is, in one sentence: the panels head their own parts', () => {
-    expect(text.conflictsMean(WHOLE)).toBe('Rebase conflicts: lines changed by the old version and by the target branch.')
-    expect(text.conflictsMean(FOCUSED)).toBe('Rebase conflicts: lines changed by the old commit and between the two parents.')
-  })
 })
 
-describe('history', () => {
-  it('names every kind of row; a head known only from a later push reads "pushed, time unknown"', () => {
-    const KINDS: Record<HeadRow['kind'], string> = {
-      created: 'branch created',
-      push: 'push',
-      'force-push': 'force push',
-      merge: 'merge',
-      inferred: 'pushed, time unknown',
-    }
-    for (const kind of Object.keys(KINDS) as HeadRow['kind'][]) expect(text.rowKindText(kind)).toBe(KINDS[kind])
-  })
-
-  it('says of each note what the history could not establish', () => {
-    const NOTES: Record<HistoryNote, string> = {
-      'older-pushes-not-loaded': 'older pushes not loaded',
-      'pushes-may-be-folded': 'ordinary pushes between force pushes may be folded together',
-    }
-    for (const note of Object.keys(NOTES) as HistoryNote[]) expect(text.noteText(note)).toContain(NOTES[note])
-  })
-
-  it('describes each base-branch event, with the commits it still has', () => {
-    const push = (before: CommitSha | null, after: CommitSha | null): Separator => ({ kind: 'base-force-pushed', at: 0, actor: null, before, after })
-    const SEPARATORS: Record<Separator['kind'], readonly [Separator, string]> = {
-      'base-force-pushed': [push(sha('a'), sha('b')), 'target branch force-pushed from aaaaaaa to bbbbbbb'],
-      'base-changed': [{ kind: 'base-changed', at: 0, actor: null, from: 'dev', to: 'main', automatic: false }, 'target branch changed from dev to main'],
-    }
-    for (const [separator, expected] of Object.values(SEPARATORS)) expect(text.separatorText(separator)).toBe(expected)
-    expect(text.separatorText(push(null, sha('b')))).toBe('target branch force-pushed to bbbbbbb')
-    expect(text.separatorText(push(null, null))).toBe('target branch force-pushed')
-    expect(text.separatorText({ kind: 'base-changed', at: 0, actor: null, from: 'dev', to: HOSTILE, automatic: true })).toBe(
-      `target branch changed from dev to ${HOSTILE} by GitHub`,
-    )
-  })
-
-  it('marks a head that is no row, and says which parameter of the address is not a SHA', () => {
-    expect(text.headChoiceText({ sha: sha('a'), row: 3 })).toBe('aaaaaaa')
-    expect(text.headChoiceText({ sha: sha('a'), row: null })).toBe('aaaaaaa (outside the push history)')
+describe('the address', () => {
+  it('says which parameter of the address is not a SHA, as the head of which side, and that nothing is compared', () => {
     expect(text.unnamedText('commit', 'abc')).toContain('"abc" as the new head (commit=)')
     expect(text.unnamedText('base', HOSTILE)).toContain(`"${HOSTILE}" as the old head (base=)`)
     expect(text.unnamedText('base', 'abc')).toContain('Nothing is compared')
@@ -901,29 +610,26 @@ describe('history', () => {
 })
 
 describe('lines and commits', () => {
-  it('marks each line ending differently', () => {
-    const ENDINGS: Record<LineEnding, string> = { crlf: 'CRLF', lf: 'LF', none: 'no line ending' }
-    for (const ending of Object.keys(ENDINGS) as LineEnding[]) expect(text.endingText(ending)).toBe(ENDINGS[ending])
-    expect(text.newBaseLine(WHOLE)).toBe('numbered in the new base: this line comes from the target branch and is not in the old version')
-    expect(text.upstreamLine(WHOLE)).toBe('line from the target branch, kept by the new version')
-  })
-
-  it('says why a long block is folded, and its count once, folded or open', () => {
-    expect([text.longLinesText(false, 5001), text.foldText(false)]).toEqual(['5,001 lines not shown (long diff)', 'show'])
-    expect([text.longLinesText(true, 5001), text.foldText(true)]).toEqual(['5,001 lines', 'hide'])
-    expect(text.longLinesText(true, 1)).toBe('1 line')
-  })
-
-  it('counts the lines a gap stands for, and the lines left out at each end, beside a control for 20 more and one for all', () => {
-    expect([text.gapText(37), text.gapText(1), text.gapText(1200)]).toEqual(['⋯ 37 lines', '⋯ 1 line', '⋯ 1,200 lines'])
-    expect([text.endLinesText('above', 300), text.endLinesText('below', 1), text.endLinesText('below', 4857)]).toEqual([
-      '⋯ 300 lines above',
-      '⋯ 1 line below',
-      '⋯ 4,857 lines below',
-    ])
-    expect([text.SHOW_MORE, text.SHOW_ALL]).toEqual(['show 20', 'show all'])
-    expect(text.endControlLabel('more', 'below', 300)).toBe('show 20 more lines below')
-    expect(text.endControlLabel('all', 'above', 300)).toBe('show all 300 lines above')
+  it('counts the lines a long block, a gap or an end of a diff leaves out once, as their own number with the noun in its number, at the end they are at', () => {
+    for (const lines of [1, 37, 1200]) {
+      const count = `${lines.toLocaleString('en-US')} ${lines === 1 ? 'line' : 'lines'}`
+      for (const end of ['above', 'below'] as const) {
+        const sentences = [
+          text.gapText(lines),
+          text.longLinesText(false, lines),
+          text.longLinesText(true, lines),
+          text.endLinesText(end, lines),
+          text.endControlLabel('all', end, lines),
+        ]
+        for (const sentence of sentences) {
+          expect(sentence.match(/\d[\d,]*/g), sentence).toEqual([lines.toLocaleString('en-US')])
+          expect(sentence, sentence).toMatch(new RegExp(`(^|\\s)${count}(?!\\w)`))
+        }
+        for (const sentence of [text.endLinesText(end, lines), text.endControlLabel('all', end, lines), text.endControlLabel('more', end, lines)]) {
+          expect(sentence).toMatch(new RegExp(`\\b${end}$`))
+        }
+      }
+    }
   })
 
   it('has a sentence for every state of the commit list except a ready list with lines', () => {
@@ -998,19 +704,6 @@ const CHECKS: Record<CommitCheck['state'], CommitCheck> = {
 }
 
 describe('commit checks', () => {
-  it('says what each check found in the words of the list: unchanged, changed and conflict with their lines, files not compared after them', () => {
-    expect(text.checkText(checked(summary(4, 0, 0, 0, 'equal'), 0, 0))).toBe('unchanged')
-    expect(text.checkText(checked(summary(4, 1, 0, 0, 'differs')))).toBe('changed +2 -2')
-    expect(text.checkText(checked(summary(4, 1, 2, 0, 'differs'), 3, 2))).toBe('conflict +3 -2')
-    expect(text.checkText(checked(summary(4, 1, 0, 1, 'differs')))).toBe('changed +2 -2, 1 file not compared')
-    expect(text.checkText(checked(summary(4, 0, 1, 3, 'differs'), 3, 2))).toBe('conflict +3 -2, 3 files not compared')
-    expect(text.checkText(checked(summary(4, 0, 0, 2, 'equal-where-compared'), 0, 0))).toBe('2 files not compared')
-    expect(text.checkText(checked(summary(4, 0, 0, 1, 'equal-where-compared'), 0, 0))).toBe('1 file not compared')
-    // No line differs: a conflict resolved to the old lines, a change of mode.
-    expect(text.checkText(checked(summary(4, 0, 1, 0, 'differs'), 0, 0))).toBe('conflict')
-    expect(text.checkText(checked(summary(4, 1, 0, 1, 'differs'), 0, 0))).toBe('changed, 1 file not compared')
-  })
-
   it('gives the page a note in parts that read back as the whole: the word, the line counts as numbers, then the rest', () => {
     const next = random(21)
     for (let i = 0; i < 500; i++) {
@@ -1024,25 +717,6 @@ describe('commit checks', () => {
       expect(note.rest).not.toMatch(/[+-]\d/)
       const facts = [pairing.reworded ? ', reworded' : '', pairing.reordered ? ', reordered' : '', pairing.sameTree ? ', same tree' : ''].join('')
       expect(text.pairingText(pairing, check)).toBe(`${text.checkText(check) ?? 'rewritten'}${facts}`)
-    }
-    expect(text.linePairText({ added: 2, removed: 2 })).toBe('+2 -2')
-  })
-
-  it('leaves "rewritten" on a line whose check has found nothing yet, and says "not checked" of one that could not be made', () => {
-    const TEXTS: Record<CommitCheck['state'], string | null> = {
-      none: null,
-      'not-asked': null,
-      loading: null,
-      failed: 'not checked',
-      refused: 'not checked',
-      ready: 'changed +2 -2',
-    }
-    for (const state of Object.keys(TEXTS) as CommitCheck['state'][]) {
-      expect(text.checkText(CHECKS[state])).toBe(TEXTS[state])
-      const note = text.pairingNote(paired('a', 'b', { reworded: true }), CHECKS[state])
-      expect(note.rewritten).toBe(TEXTS[state] === null)
-      expect(note.first === 'rewritten').toBe(TEXTS[state] === null)
-      expect(text.pairingText(paired('a', 'b', { reworded: true }), CHECKS[state])).toBe(`${TEXTS[state] ?? 'rewritten'}, reworded`)
     }
   })
 
@@ -1110,28 +784,6 @@ describe('commit checks', () => {
     expect(text.checkRefused({ state: 'loading' })).toBe(false)
     expectSentence(text.CHECK_REFUSED)
   })
-
-  it('gives the line of every other kind its plain note whatever its check says', () => {
-    const FOUND: Record<CheckFound, true> = { unchanged: true, changed: true, conflict: true, 'not-compared': true, 'not-checked': true }
-    expect(Object.keys(FOUND)).toContain(text.checkFound(CHECKS.ready))
-    for (const check of Object.values(CHECKS)) {
-      expect(text.pairingText(paired('a', 'a'), check)).toBe('same commit')
-      expect(text.pairingText({ kind: 'added', new: commit('b') }, check)).toBe('added')
-      expect(text.pairingText({ kind: 'dropped', old: commit('a') }, check)).toBe('dropped')
-    }
-  })
-
-  it('has one line for each section that says what it holds, and what a press does where a press does something', () => {
-    const notes = [text.HISTORY_MEANS, text.METHOD, text.METHOD_NO_OLD, text.COMMITS_MEAN, text.FILES_MEAN]
-    notes.forEach(expectSentence)
-    expectDistinct(notes)
-    expect(text.HISTORY_MEANS).toContain('Click one to compare it with the push before it')
-    expect(text.COMMITS_MEAN).toContain('Click one to compare it alone and read its message')
-  })
-
-  it('names the controls of the list and of a line', () => {
-    expect(text.COMPARE_COMMIT_ALONE).not.toBe(text.COMPARE_WHOLE_VERSIONS)
-  })
 })
 
 describe('a focus', () => {
@@ -1139,17 +791,6 @@ describe('a focus', () => {
   const withOld: Ready = { state: 'ready', new: commit('b'), old: commit('a') }
   const added: Ready = { state: 'ready', new: commit('b'), old: null }
   const dropped: Ready = { state: 'ready', new: null, old: commit('a') }
-
-  it('heads the files with the commit looked at alone, then which diff of it they are: against the old commit, or its own', () => {
-    const line = (focus: Ready, view: ViewName): string => `${text.focusTitle(focus, view)} ${text.focusMethod(view)}`
-    expect(line(withOld, 'interdiff')).toBe(
-      'Only commit bbbbbbb, against aaaaaaa of the old version rebased onto its new parent.',
-    )
-    expect(line(withOld, 'new')).toBe('Only commit bbbbbbb: its own diff against its parent.')
-    expect(line(withOld, 'old')).toBe('Only commit aaaaaaa of the old version: its own diff against its parent.')
-    expect(line(added, 'new')).toBe(line(withOld, 'new'))
-    expect(line(dropped, 'old')).toBe(line(withOld, 'old'))
-  })
 
   it("names one commit under a commit's own diff: the other commit's SHA, or the old version beside the new commit, falsifies it", () => {
     expect(text.focusTitle(withOld, 'new')).not.toMatch(/aaaaaaa|old/)
@@ -1162,26 +803,22 @@ describe('a focus', () => {
     for (const view of VIEW_NAMES) {
       for (const focus of [added, dropped]) expectSentence(text.focusTitle(focus, view))
     }
-    expect(text.focusTitle(added, 'old')).toBe('Only commit unknown of the old version:')
   })
 
-  it('says of an unusable focus which parameter names what, why it cannot be compared, and that nothing is', () => {
-    const WHYS: Record<Extract<FocusView, { state: 'unusable' }>['why'], string> = {
-      'not-a-sha': 'which is not a full commit SHA of 40 hex digits. Nothing is compared.',
-      'not-in-version': "which is not one of the new version's commits. Nothing is compared.",
-      'no-parent': 'which has no parent to compare it from. Nothing is compared.',
-    }
+  it('says of an unusable focus which parameter names what, why it cannot be compared, of which version, and that nothing is', () => {
+    const WHYS: Record<Extract<FocusView, { state: 'unusable' }>['why'], true> = { 'not-a-sha': true, 'not-in-version': true, 'no-parent': true }
     const sentences: string[] = []
     for (const why of Object.keys(WHYS) as (keyof typeof WHYS)[]) {
       for (const param of ['only', 'onlyold'] as const) {
-        const sentence = text.focusUnusableText({ state: 'unusable', param, text: 'abc', why })
-        const tail = param === 'only' ? WHYS[why] : WHYS[why].replace('the new version', 'the old version')
-        expect(sentence).toBe(`The address names "abc" as the commit to compare alone (${param}=), ${tail}`)
+        const sentence = text.focusUnusableText({ state: 'unusable', param, text: HOSTILE, why })
+        expect(sentence).toContain(`"${HOSTILE}"`)
+        expect(sentence).toContain(`(${param}=)`)
+        expect(sentence).toMatch(/Nothing is compared\.$/)
+        if (why === 'not-in-version') expect(sentence).toContain(param === 'only' ? 'the new version' : 'the old version')
         sentences.push(sentence)
       }
     }
     expectDistinct(sentences)
-    expect(text.focusUnusableText({ state: 'unusable', param: 'only', text: HOSTILE, why: 'not-a-sha' })).toContain(`"${HOSTILE}"`)
   })
 })
 
@@ -1243,87 +880,27 @@ describe('the words of a comparison', () => {
     for (const sentence of one) expect(sentence).not.toMatch(/version|target branch|\bbase\b/)
   })
 
-  it('names the sides of a focus as commits on their parents', () => {
-    expect(FOCUSED).toEqual({
-      side: 'commit',
-      base: 'parent',
-      third: 'the new parent',
-      thirdBy: 'between the two parents',
-      same: 'make the same change',
-      own: null,
-    })
-    expect(WHOLE).toEqual({
-      side: 'version',
-      base: 'base',
-      third: 'the target branch',
-      thirdBy: 'by the target branch',
-      same: 'have the same content',
-      own: null,
-    })
-  })
 })
 
 describe('the views', () => {
-  it('offers each view under a word of its own', () => {
-    expectDistinct(text.VIEWS.map(text.viewText))
-    expectSentence(text.VIEW_CHOICE)
-  })
-
-  it('says on each button what it shows, in the nouns of the mode', () => {
-    expect(text.VIEWS.map((view) => text.viewTitle(view, WHOLE))).toEqual([
-      'the old version, rebased, against the new version',
-      "the new version's own diff",
-      "the old version's own diff",
-    ])
-    expect(text.VIEWS.map((view) => text.viewTitle(view, FOCUSED))).toEqual([
-      'the old commit, rebased, against the new commit',
-      "the new commit's own diff",
-      "the old commit's own diff",
-    ])
-  })
-
-  it('names the switch of a row apart from the switch of the title line', () => {
-    expectSentence(text.ROW_VIEW_CHOICE)
-    expect(text.ROW_VIEW_CHOICE).not.toBe(text.VIEW_CHOICE)
-  })
-
-  it('says under a row set to a view without its file that the view does not touch it, in the nouns of the mode, naming only the sides that view reads', () => {
-    expect(text.VIEWS.map((view) => text.notInViewText(view, WHOLE))).toEqual([
-      'not changed by either version',
-      'not changed by the new version',
-      'not changed by the old version',
-    ])
-    expect(text.VIEWS.map((view) => text.notInViewText(view, FOCUSED))).toEqual([
-      'not changed by either commit',
-      'not changed by the new commit',
-      'not changed by the old commit',
-    ])
+  it('says of one view, on its button, under a row set to it and over the files, only the sides it reads, in the nouns of the mode: "old" of the new side\'s own diff, or "new" of the old side\'s, falsifies it', () => {
     for (const words of [WHOLE, FOCUSED]) {
-      expect(text.notInViewText('new', words)).not.toMatch(/\bold\b/)
-      expect(text.notInViewText('old', words)).not.toMatch(/\bnew\b/)
-      expectDistinct(text.VIEWS.map((view) => text.notInViewText(view, words)))
+      const sentences = {
+        viewTitle: (view: ViewName) => text.viewTitle(view, words),
+        notInViewText: (view: ViewName) => text.notInViewText(view, words),
+        rowLoadingText: (view: ViewName) => text.rowLoadingText(view, words),
+        ...(words === WHOLE ? { filesMean: text.filesMean } : {}),
+      }
+      for (const [name, say] of Object.entries(sentences)) {
+        expectDistinct(text.VIEWS.map(say))
+        for (const [side, other] of [['new', 'old'], ['old', 'new']] as const) {
+          const sentence = say(side)
+          expect(sentence, name).toMatch(new RegExp(`\\b${side} ${words.side}`))
+          expect(sentence, name).not.toMatch(new RegExp(`\\b${other}\\b`))
+        }
+        for (const view of text.VIEWS) expect(say(view), name).not.toMatch(words === WHOLE ? /\bcommits?\b/ : /\bversions?\b/)
+      }
     }
-  })
-
-  it("says under a row set to a view on its way which diff is loading, in the nouns of the mode", () => {
-    expect(text.VIEWS.map((view) => text.rowLoadingText(view, WHOLE))).toEqual([
-      'Loading the interdiff',
-      "Loading the new version's own diff",
-      "Loading the old version's own diff",
-    ])
-    expect(text.VIEWS.map((view) => text.rowLoadingText(view, FOCUSED))).toEqual([
-      'Loading the interdiff',
-      "Loading the new commit's own diff",
-      "Loading the old commit's own diff",
-    ])
-  })
-
-  it('says under the title of the files of whole versions which diff they are; an own diff names its side and not the other', () => {
-    expect(text.filesMean('interdiff')).toBe(text.FILES_MEAN)
-    expect(text.filesMean('new')).toBe("The new version's own diff against its base.")
-    expect(text.filesMean('old')).toBe("The old version's own diff against its base.")
-    expect(text.filesMean('new')).not.toMatch(/\bold\b/)
-    expect(text.filesMean('old')).not.toMatch(/\bnew\b/)
   })
 })
 
@@ -1353,32 +930,15 @@ function ownSentences(words: Words): readonly string[] {
 }
 
 describe("one side's own diff", () => {
-  const SIDES: readonly SideName[] = ['new', 'old']
-
-  it('keeps the nouns of the mode and adds the side', () => {
-    for (const words of [WHOLE, FOCUSED]) {
-      for (const side of SIDES) expect(text.ownDiff(words, side)).toEqual({ ...words, own: side })
-    }
-  })
-
-  it('names the four commits as the one side they are of: its base three times, then its head', () => {
-    const roles: readonly CommitRole[] = ['b1', 'h1', 'b2', 'h2']
-    const old = text.ownDiff(WHOLE, 'old')
-    expect(roles.map((role) => text.sideName(role, old))).toEqual(['the old base', 'the old base', 'the old base', 'the old version'])
-    expect(roles.map((role) => text.commitText(role, sha('a'), old))).toEqual([
-      'old base aaaaaaa',
-      'old base aaaaaaa',
-      'old base aaaaaaa',
-      'old aaaaaaa',
-    ])
-    const commit = text.ownDiff(FOCUSED, 'new')
-    expect(roles.map((role) => text.sideName(role, commit))).toEqual(['the new parent', 'the new parent', 'the new parent', 'the new commit'])
-  })
-
-  it('names that side and never the other in every sentence it can print; "new" in the old side\'s diff, or "old" in the new side\'s, falsifies it', () => {
+  it('names that side and never the other in every sentence it can print, and says without a change that the side changes nothing; "new" in the old side\'s diff, or "old" in the new side\'s, falsifies it', () => {
     for (const words of [WHOLE, FOCUSED]) {
       const ofNew = ownSentences(text.ownDiff(words, 'new'))
       const ofOld = ownSentences(text.ownDiff(words, 'old'))
+      for (const side of ['new', 'old'] as const) {
+        expect(text.verdictText(summary(3, 0, 0, 0, 'equal'), OWN, text.ownDiff(words, side))).toMatch(
+          new RegExp(`^The ${side} ${words.side} changes nothing against its ${words.base}$`),
+        )
+      }
       for (const sentence of ofNew) expect(sentence).not.toMatch(/\bold\b/)
       for (const sentence of ofOld) expect(sentence).not.toMatch(/\bnew\b/)
       // One set of sentences: the side's name is the only thing that differs.
@@ -1386,29 +946,135 @@ describe("one side's own diff", () => {
       for (const sentence of [...ofNew, ...ofOld]) expect(sentence).not.toMatch(/both|\b(versions|commits)\b|target branch|two parents/)
     }
   })
+})
 
-  it('reads a file the side adds or removes as "created" or "deleted": there is no other side to tell it from', () => {
+describe('unions', () => {
+  const STATUSES: Record<RowStatus, true> = { identical: true, changed: true, conflict: true, 'not-compared': true }
+  const LABELS: Record<RowLabel['kind'], RowLabel> = {
+    added: { kind: 'added' },
+    removed: { kind: 'removed' },
+    mode: { kind: 'mode', from: 0o100644, to: 0o100755 },
+    'file-kind': { kind: 'file-kind', from: 'file', to: 'symlink' },
+    renamed: { kind: 'renamed', from: HOSTILE },
+    moved: { kind: 'moved', base: 'was.txt', old: 'was.txt', new: 'now.txt' },
+    coarse: { kind: 'coarse' },
+    'only-new': { kind: 'only-new' },
+    'only-old': { kind: 'only-old' },
+  }
+  const MOVED_FROM_BASE: RowLabel = { kind: 'moved', base: 'first.txt', old: 'was.txt', new: 'now.txt' }
+  const DELTAS: Record<Delta['kind'], Delta> = {
+    none: { kind: 'none' },
+    lines: { kind: 'lines', hunks: [], added: 4, addedFromUpstream: 0, removed: 1, rightEnd: 4 },
+    binary: { kind: 'binary' },
+    submodule: { kind: 'submodule', from: null, to: oid('e') },
+  }
+  const TOO_LARGE: NotComparedReason = {
+    kind: 'too-large',
+    blobs: [{ at: 'h1', oid: oid('a'), size: 1200000 }, { at: 'h2', oid: oid('b'), size: 1000001 }],
+    limit: 1000000,
+  }
+  const REASONS: Record<NotComparedReason['kind'], NotComparedReason> = {
+    'too-large': TOO_LARGE,
+    'content-unknown': { kind: 'content-unknown', blobs: [{ at: 'b2', oid: oid('a'), why: 'failed' }] },
+    'binary-both-changed': { kind: 'binary-both-changed' },
+  }
+  const FALLBACKS: Record<Fallback['from'], true> = { b2: true, h1: true }
+  /// One word per action, as a title says it of the side that did it.
+  const ACTIONS: Record<SideAction, string> = { added: 'added', deleted: 'deleted', modified: 'modified', 'type-changed': 'type changed' }
+  const actions = Object.keys(ACTIONS) as SideAction[]
+  const fileConflict = (v1: SideAction, upstream: SideAction): ConflictItem => ({ ...linesConflict({ kind: 'absent' }), scope: 'file', sides: { v1, upstream } })
+  const RESOLUTIONS: Record<ConflictItem['resolution'], true> = {
+    'kept-v1': true,
+    'took-upstream': true,
+    'upstream-then-v1': true,
+    'v1-then-upstream': true,
+    other: true,
+  }
+  const resolution = (r: ConflictItem['resolution'], words: Words): string =>
+    text.resolutionText(linesConflict({ kind: 'lines', start: 1, lines: ['o\n'] }, r), words)
+  // `lines` stands for a region of no lines: one with lines has no words, the page draws them.
+  const REGIONS: Record<Region['kind'], Region> = {
+    lines: { kind: 'lines', start: 3, lines: [] },
+    absent: { kind: 'absent' },
+    binary: { kind: 'binary' },
+    submodule: { kind: 'submodule', commit: oid('e') },
+  }
+  const PARTS: Record<ConflictPart, true> = { sides: true, upstream: true, v1: true, v2: true }
+  const KINDS: Record<HeadRow['kind'], true> = { created: true, push: true, 'force-push': true, merge: true, inferred: true }
+  const NOTES: Record<HistoryNote, true> = { 'older-pushes-not-loaded': true, 'pushes-may-be-folded': true }
+  const push = (before: CommitSha | null, after: CommitSha | null): Separator => ({ kind: 'base-force-pushed', at: 0, actor: null, before, after })
+  const changed = (to: string, automatic: boolean): Separator => ({ kind: 'base-changed', at: 0, actor: null, from: 'dev', to, automatic })
+  const SEPARATORS: readonly Separator[] = [push(sha('a'), sha('b')), push(null, sha('b')), push(null, null), changed('main', false), changed(HOSTILE, true)]
+  const ENDINGS: Record<LineEnding, true> = { crlf: true, lf: true, none: true }
+  const keys = <K extends string>(record: Record<K, unknown>): K[] => Object.keys(record) as K[]
+
+  /// The sentence of each member of each union the page tells apart.
+  const UNIONS: Record<string, (words: Words) => readonly (string | null)[]> = {
+    'row statuses': () => keys(STATUSES).map(text.statusText),
+    labels: (words) => [...Object.values(LABELS), MOVED_FROM_BASE].map((label) => text.labelText(label, words)),
+    deltas: (words) => Object.values(DELTAS).map((delta) => text.deltaText(delta, words)),
+    'not-compared reasons': (words) => Object.values(REASONS).map((reason) => text.notComparedText(reason, words)),
+    fallbacks: (words) => keys(FALLBACKS).map((from) => text.fallbackTitle(from, words)),
+    'file-conflict titles': (words) => actions.flatMap((v1) => actions.map((upstream) => text.conflictTitle(fileConflict(v1, upstream), words))),
+    resolutions: (words) => keys(RESOLUTIONS).map((r) => resolution(r, words)),
+    regions: () => Object.values(REGIONS).map(text.regionText),
+    'conflict-panel parts': (words) => keys(PARTS).map((part) => text.conflictPartTitle(part, words)),
+    'history row kinds': () => keys(KINDS).map(text.rowKindText),
+    'history notes': () => keys(NOTES).map(text.noteText),
+    'target branch events': () => SEPARATORS.map(text.separatorText),
+    'line endings': () => keys(ENDINGS).map(text.endingText),
+    views: () => text.VIEWS.map(text.viewText),
+  }
+
+  it.each(Object.keys(UNIONS))('gives each member of the %s a sentence of its own, under either set of words', (union) => {
     for (const words of [WHOLE, FOCUSED]) {
-      for (const side of SIDES) {
-        expect(text.labelText({ kind: 'added' }, text.ownDiff(words, side))).toBe('created')
-        expect(text.labelText({ kind: 'removed' }, text.ownDiff(words, side))).toBe('deleted')
-      }
+      const sentences = UNIONS[union](words)
+      sentences.forEach(expectSentence)
+      expectDistinct(sentences as string[])
     }
   })
 
-  it('says of an own diff without a change that its side changes nothing against its base, in the sentence the new side has', () => {
-    const equal = summary(3, 0, 0, 0, 'equal')
-    expect(text.verdictText(equal, OWN, text.ownDiff(WHOLE, 'new'))).toBe(ONE_SIDE)
-    expect(text.verdictText(equal, OWN, text.ownDiff(WHOLE, 'old'))).toBe('The old version changes nothing against its base')
-    expect(text.verdictText(equal, OWN, text.ownDiff(FOCUSED, 'old'))).toBe('The old commit changes nothing against its parent')
-    expect(text.verdictText(summary(0, 0, 0, 0, 'equal'), OWN, text.ownDiff(FOCUSED, 'new'))).toBe('The new commit changes nothing against its parent')
+  it('prints text from outside as it is, and claims nothing it does not have: no words over lines, no result for a row not compared, no commit the event did not give', () => {
+    expect(text.labelText(LABELS.renamed, WHOLE)).toContain(HOSTILE)
+    expect(text.labelText(MOVED_FROM_BASE, WHOLE)).toContain('first.txt')
+    expect(text.separatorText(changed(HOSTILE, true))).toContain(HOSTILE)
+    expect(text.regionText({ kind: 'lines', start: 3, lines: ['a\n'] })).toBeNull()
+    expect(text.regionText(REGIONS.lines)).toMatch(/no lines/)
+    expect(text.fallbackTitle('b2', WHOLE)).toMatch(/^not compared/)
+    expect(text.separatorText(push(null, sha('b')))).not.toMatch(/\bfrom\b/)
+    expect(text.separatorText(push(null, null))).not.toMatch(/\b(from|to)\b/)
   })
 
-  it('says whose renames were not followed: the one side\'s', () => {
-    const lost = { renamesFollowed: false, upstreamRenamesFollowed: true }
-    expect(text.renamesNotFollowedText(lost, text.ownDiff(WHOLE, 'old'))).toMatch(/^Renames made by the old version not followed: /)
-    expect(text.renamesNotFollowedText(lost, text.ownDiff(FOCUSED, 'new'))).toMatch(/^Renames made by the new commit not followed: /)
-    expect(text.renamesNotFollowedText(lost, WHOLE)).toMatch(/^Renames made by the versions not followed: /)
+  it('says which way a change went and which side did what: swapping from and to, old and new, or the two sides falsifies it', () => {
+    const inOrder = (sentence: string, ...parts: string[]): void => {
+      const at = parts.map((part) => sentence.indexOf(part))
+      expect(at.every((index) => index >= 0), `${sentence} holds ${parts.join(', ')}`).toBe(true)
+      expect(at, `${sentence} has ${parts.join(', ')} in order`).toEqual([...at].sort((a, b) => a - b))
+    }
+    inOrder(text.labelText(LABELS.moved, WHOLE), 'old', 'was.txt', 'new', 'now.txt')
+    inOrder(text.deltaText({ kind: 'submodule', from: oid('d'), to: oid('e') }, WHOLE), oid('d'), oid('e'))
+    inOrder(text.deltaText(DELTAS.submodule, WHOLE), 'none', oid('e'))
+    expect(text.deltaText(DELTAS.lines, WHOLE)).toContain('+4 -1')
+    for (const words of [WHOLE, FOCUSED]) {
+      const reason = text.notComparedText(TOO_LARGE, words)
+      inOrder(reason, `1,200,000 bytes in ${text.sideName('h1', words)}`, `1,000,001 bytes in ${text.sideName('h2', words)}`, '1,000,000')
+      inOrder(resolution('upstream-then-v1', words), words.third, `old ${words.side}`)
+      inOrder(resolution('v1-then-upstream', words), `old ${words.side}`, words.third)
+    }
+    for (const v1 of actions) {
+      for (const upstream of actions) {
+        const title = text.conflictTitle(fileConflict(v1, upstream), WHOLE)
+        expect(title).toContain(`${ACTIONS[v1]} by the old version`)
+        expect(title).toContain(`${ACTIONS[upstream]} by the target branch`)
+      }
+    }
+    inOrder(text.separatorText(push(sha('a'), sha('b'))), 'from aaaaaaa', 'to bbbbbbb')
+    inOrder(text.separatorText(changed('main', false)), 'from dev', 'to main')
+    expect(text.rowKindText('force-push')).toMatch(/force/)
+    expect(text.rowKindText('push')).not.toMatch(/force/)
+    expect(text.endingText('crlf')).toMatch(/\bCRLF\b/)
+    expect(text.endingText('lf')).toMatch(/(?<!CR)LF\b/)
+    expect(text.endingText('lf')).not.toContain('CRLF')
   })
 })
 

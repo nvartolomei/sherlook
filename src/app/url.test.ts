@@ -35,6 +35,12 @@ const HOSTILE = ['"', '{', '}', ' ', '\n', '/', '\\', '%', '&', '=', '#', '?', '
 
 describe('parsePullRequestUrl', () => {
   it('accepts a pull request address in every form GitHub shows it; fails if a pasted one is refused', () => {
+    expect(parsePullRequestUrl('https://github.com/a-b/c.d_e-f/pull/123456789')).toEqual({
+      repo: { owner: 'a-b', name: 'c.d_e-f' },
+      number: 123456789,
+    })
+    const [owner, name] = ['a'.repeat(39), 'b'.repeat(100)]
+    expect(parsePullRequestUrl(`github.com/${owner}/${name}/pull/1`)).toEqual({ repo: { owner, name }, number: 1 })
     const forms = [
       'https://github.com/example/repo/pull/7',
       'http://github.com/example/repo/pull/7',
@@ -54,14 +60,6 @@ describe('parsePullRequestUrl', () => {
       '  https://github.com/example/repo/pull/7\n',
     ]
     for (const form of forms) expect(parsePullRequestUrl(form), form).toEqual(PR)
-  })
-
-  it('keeps the name alphabet; fails if a dot, dash or underscore in a name is refused', () => {
-    expect(parsePullRequestUrl('https://github.com/a-b/c.d_e-f/pull/123456789')).toEqual({
-      repo: { owner: 'a-b', name: 'c.d_e-f' },
-      number: 123456789,
-    })
-    expect(parsePullRequestUrl(`github.com/${'a'.repeat(39)}/${'b'.repeat(100)}/pull/1`)).not.toBeNull()
   })
 
   it('is anchored and strict; fails if any of these texts gives a pull request', () => {
@@ -117,8 +115,6 @@ describe('parsePullRequestUrl', () => {
         }
       }
     }
-    expect(parsePullRequestUrl('https://github.com/exam"ple/repo/pull/7')).toBeNull()
-    expect(parsePullRequestUrl('https://github.com/example/re{po/pull/7')).toBeNull()
     expect(parsePullRequestUrl('https://github.com/exam ple/repo/pull/7')).toBeNull()
     expect(parsePullRequestUrl('https://github.com/example/re\npo/pull/7')).toBeNull()
     expect(parsePullRequestUrl('https://github.com/exam/ple/repo/pull/7')).toBeNull()
@@ -180,123 +176,79 @@ function randomState(random: ReturnType<typeof seeded>): UrlState {
 describe('parseLocation and formatLocation', () => {
   const parse = (search: string) => parseLocation(search, commitSha)
 
-  it('reads the pull request and the heads; fails if a named pull request or head is not the one in the state', () => {
-    expect(parse(`?pull=https://github.com/example/repo/pull/7&commit=${A}&base=${B}`)).toEqual({
-      pull: { kind: 'pull', pr: PR },
-      commit: { kind: 'sha', sha: A },
-      base: { kind: 'sha', sha: B },
-      ...WHOLE,
-    })
-    expect(parse(`?pull=${encodeURIComponent('https://github.com/example/repo/pull/7/files')}`)).toEqual({
-      pull: { kind: 'pull', pr: PR },
-      commit: { kind: 'default' },
-      base: { kind: 'default' },
-      ...WHOLE,
-    })
+  const START = { pull: ABSENT, commit: { kind: 'default' }, base: { kind: 'default' }, ...WHOLE } as const
+  const PULL = '?pull=https://github.com/example/repo/pull/7'
+
+  it('reads each parameter: pull (escaped too), commit and base (upper case lowered), base=none and only that spelling, only and onlyold (also onlyold alone), view new or old and anything else the interdiff; of a repeated one the first', () => {
+    const pull = { kind: 'pull', pr: PR } as const
+    const sha = (value: string) => ({ kind: 'sha', sha: value as CommitSha }) as const
+    const invalid = (text: string) => ({ kind: 'invalid', text }) as const
+    const rows: [string, Partial<UrlState>][] = [
+      [`?pull=https://github.com/example/repo/pull/7&commit=${A}&base=${B}`, { pull, commit: sha(A), base: sha(B) }],
+      [`?pull=${encodeURIComponent('https://github.com/example/repo/pull/7/files')}`, { pull }],
+      [`?commit=${A.toUpperCase()}`, { commit: sha(A) }],
+      ['?base=none', { base: { kind: 'none' } }],
+      ['?base=None', { base: invalid('None') }],
+      ['?commit=none', { commit: invalid('none') }],
+      [
+        `?pull=github.com/example/repo/pull/7&commit=${A}&base=${B}&only=${C.toUpperCase()}&onlyold=${A}`,
+        { pull, commit: sha(A), base: sha(B), only: sha(C), onlyOld: sha(A) },
+      ],
+      [`?only=${C}`, { only: sha(C) }],
+      [`?only=${C}&only=${A}`, { only: sha(C) }],
+      [`?onlyold=${A}`, { onlyOld: sha(A) }],
+      [`?only=&onlyold=${A}`, { onlyOld: sha(A) }],
+      ['?onlyold=junk', { onlyOld: invalid('junk') }],
+      ['?view=new', { view: 'new' }],
+      ['?view=old', { view: 'old' }],
+      ['?view=old&view=new', { view: 'old' }],
+      ...['?view=interdiff', '?view=New', '?view=old%20', '?view=both', `?view=${A}`].map((search): [string, Partial<UrlState>] => [search, {}]),
+    ]
+    for (const [search, part] of rows) expect(parse(search), search).toEqual({ ...START, ...part })
   })
 
   it('gives the start page for no pull; fails if an empty or missing parameter is anything but absent or default', () => {
-    const start = { pull: ABSENT, commit: { kind: 'default' }, base: { kind: 'default' }, ...WHOLE }
     for (const search of ['', '?', '?pull=', '?pull=&commit=&base=', '?other=1', '?only=&onlyold=', '?view=']) {
-      expect(parse(search), search).toEqual(start)
+      expect(parse(search), search).toEqual(START)
     }
   })
 
-  it('reads base=none as the empty old version and only that spelling', () => {
-    expect(parse('?base=none').base).toEqual({ kind: 'none' })
-    expect(parse('?base=None').base).toEqual({ kind: 'invalid', text: 'None' })
-    expect(parse('?commit=none').commit).toEqual({ kind: 'invalid', text: 'none' })
-  })
-
-  it('takes only 40 hex digits for a head; fails if an abbreviated SHA or a ref name becomes a sha', () => {
-    for (const text of ['abc1234', A.slice(1), `${A}0`, 'main', `${A}/..`, ` ${A}`, 'g'.repeat(40)]) {
-      const search = `?commit=${encodeURIComponent(text)}&base=${encodeURIComponent(text)}`
-      expect(parse(search).commit, text).toEqual({ kind: 'invalid', text })
-      expect(parse(search).base, text).toEqual({ kind: 'invalid', text })
+  it('keeps as invalid text anything that is not 40 hex digits or a pull request URL, in commit, base, only, onlyold and pull', () => {
+    const params = [['commit', 'commit'], ['base', 'base'], ['only', 'only'], ['onlyOld', 'onlyold']] as const
+    for (const text of ['abc1234', A.slice(1), `${A}0`, 'main', `${A}/..`, ` ${A}`, 'g'.repeat(40), 'none']) {
+      for (const [field, name] of params) {
+        if (field === 'base' && text === 'none') continue
+        expect(parse(`?${name}=${encodeURIComponent(text)}`)[field], `${name}=${text}`).toEqual({ kind: 'invalid', text })
+      }
     }
-    expect(parse(`?commit=${A.toUpperCase()}`).commit).toEqual({ kind: 'sha', sha: A })
-  })
-
-  it('keeps an invalid pull as text only', () => {
-    expect(parse('?pull=not-a-pr-url').pull).toEqual({ kind: 'invalid', text: 'not-a-pr-url' })
-    expect(parse('?pull=https://github.com/a"b/c/pull/1').pull).toEqual({
-      kind: 'invalid',
-      text: 'https://github.com/a"b/c/pull/1',
-    })
-  })
-
-  it('writes the canonical form, leaving out defaults', () => {
-    expect(formatLocation(parse(''))).toBe('')
-    expect(formatLocation(parse('?commit=&base='))).toBe('')
-    expect(formatLocation(parse('?pull=github.com/example/repo/pull/7/files?w=1'))).toBe(
-      '?pull=https://github.com/example/repo/pull/7',
-    )
-    expect(
-      formatLocation(parse(`?base=none&x=1&commit=${A.toUpperCase()}&pull=www.github.com/example/repo/pull/7/`)),
-    ).toBe(`?pull=https://github.com/example/repo/pull/7&commit=${A}&base=none`)
-    expect(
-      formatLocation({
-        pull: { kind: 'pull', pr: PR },
-        commit: { kind: 'default' },
-        base: { kind: 'sha', sha: B as CommitSha },
-        ...WHOLE,
-      }),
-    ).toBe(`?pull=https://github.com/example/repo/pull/7&base=${B}`)
-  })
-
-  it('reads only and onlyold as one commit each; fails if a focus named in a link is not the one in the state', () => {
-    const state = parse(`?pull=github.com/example/repo/pull/7&commit=${A}&base=${B}&only=${C.toUpperCase()}&onlyold=${A}`)
-    expect(state.only).toEqual({ kind: 'sha', sha: C })
-    expect(state.onlyOld).toEqual({ kind: 'sha', sha: A })
-    expect(parse(`?only=${C}`).onlyOld).toEqual(ABSENT)
-    expect(parse(`?only=${C}&only=${A}`).only).toEqual({ kind: 'sha', sha: C })
-  })
-
-  it('takes only 40 hex digits for a focus; fails if other text becomes a sha or is dropped unseen', () => {
-    for (const text of ['abc1234', C.slice(1), `${C}0`, 'main', 'none', ` ${C}`, 'g'.repeat(40)]) {
-      const search = `?only=${encodeURIComponent(text)}&onlyold=${encodeURIComponent(text)}`
-      expect(parse(search).only, text).toEqual({ kind: 'invalid', text })
-      expect(parse(search).onlyOld, text).toEqual({ kind: 'invalid', text })
+    for (const text of ['not-a-pr-url', 'https://github.com/a"b/c/pull/1']) {
+      expect(parse(`?pull=${text}`).pull, text).toEqual({ kind: 'invalid', text })
     }
   })
 
-  it('reads onlyold without only as a focus; fails if a link to a commit of the old version alone loses it', () => {
-    for (const search of [`?onlyold=${A}`, `?only=&onlyold=${A}`]) {
-      expect(parse(search).only, search).toEqual(ABSENT)
-      expect(parse(search).onlyOld, search).toEqual({ kind: 'sha', sha: A })
-      expect(formatLocation(parse(search)), search).toBe(`?onlyold=${A}`)
-    }
-    expect(parse('?onlyold=junk').onlyOld).toEqual({ kind: 'invalid', text: 'junk' })
-    expect(formatLocation(parse('?onlyold=junk'))).toBe('?onlyold=junk')
-  })
-
-  it('reads view as new or old and anything else as the interdiff; fails if another value names a view or is written back', () => {
-    expect(parse('?view=new').view).toBe('new')
-    expect(parse('?view=old').view).toBe('old')
-    expect(parse('?view=old&view=new').view).toBe('old')
-    for (const search of ['', '?view=', '?view=interdiff', '?view=New', '?view=old%20', '?view=both', `?view=${A}`]) {
-      expect(parse(search).view, search).toBe('interdiff')
-      expect(formatLocation(parse(search)), search).toBe('')
-    }
-  })
-
-  it('writes view last and never the interdiff; fails if a link to a view loses it or a plain link grows', () => {
-    const pull = '?pull=https://github.com/example/repo/pull/7'
-    expect(formatLocation(parse(`?view=new&onlyold=${A}&only=${C}&base=${B}&commit=${B}&pull=github.com/example/repo/pull/7`))).toBe(
-      `${pull}&commit=${B}&base=${B}&only=${C}&onlyold=${A}&view=new`,
-    )
-    expect(formatLocation(parse(`${pull}&view=old`))).toBe(`${pull}&view=old`)
-    expect(formatLocation({ ...parse(`${pull}&commit=${A}`), view: 'interdiff' })).toBe(`${pull}&commit=${A}`)
-  })
-
-  it('writes only and onlyold after the heads; fails if a link without a focus changes or one with a focus loses it', () => {
-    const pull = '?pull=https://github.com/example/repo/pull/7'
-    expect(formatLocation(parse(`?onlyold=${A}&only=${C}&base=none&commit=${B}&pull=github.com/example/repo/pull/7`))).toBe(
-      `${pull}&commit=${B}&base=none&only=${C}&onlyold=${A}`,
-    )
-    expect(formatLocation(parse(`${pull}&only=${C}`))).toBe(`${pull}&only=${C}`)
-    expect(formatLocation(parse(`${pull}&only=abc&onlyold=x%20y`))).toBe(`${pull}&only=abc&onlyold=x+y`)
-    expect(formatLocation(parse(`${pull}&commit=${A}&base=${B}`))).toBe(`${pull}&commit=${A}&base=${B}`)
+  it('writes the canonical form: pull, commit, base, only, onlyold, view in that order; defaults, absent and the interdiff left out; invalid text written back', () => {
+    const rows: [string, string][] = [
+      ['', ''],
+      ['?commit=&base=', ''],
+      ['?pull=github.com/example/repo/pull/7/files?w=1', PULL],
+      [`?base=none&x=1&commit=${A.toUpperCase()}&pull=www.github.com/example/repo/pull/7/`, `${PULL}&commit=${A}&base=none`],
+      [`?base=${B}&pull=github.com/example/repo/pull/7`, `${PULL}&base=${B}`],
+      [`${PULL}&commit=${A}&base=${B}`, `${PULL}&commit=${A}&base=${B}`],
+      [
+        `?view=new&onlyold=${A}&only=${C}&base=${B}&commit=${B}&pull=github.com/example/repo/pull/7`,
+        `${PULL}&commit=${B}&base=${B}&only=${C}&onlyold=${A}&view=new`,
+      ],
+      [`?onlyold=${A}&only=${C}&base=none&commit=${B}&pull=github.com/example/repo/pull/7`, `${PULL}&commit=${B}&base=none&only=${C}&onlyold=${A}`],
+      [`${PULL}&only=${C}`, `${PULL}&only=${C}`],
+      [`?onlyold=${A}`, `?onlyold=${A}`],
+      [`?only=&onlyold=${A}`, `?onlyold=${A}`],
+      ['?onlyold=junk', '?onlyold=junk'],
+      [`${PULL}&only=abc&onlyold=x%20y`, `${PULL}&only=abc&onlyold=x+y`],
+      [`${PULL}&view=old`, `${PULL}&view=old`],
+      [`${PULL}&commit=${A}&view=interdiff`, `${PULL}&commit=${A}`],
+      ...['?view=', '?view=interdiff', '?view=New', '?view=old%20', '?view=both', `?view=${A}`].map((search): [string, string] => [search, '']),
+    ]
+    for (const [search, written] of rows) expect(formatLocation(parse(search)), search).toBe(written)
   })
 
   it('parse after format is the identity; fails if any state a URL can name is not read back as written', () => {

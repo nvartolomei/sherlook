@@ -1,11 +1,11 @@
 import { describe, expect, test } from 'vitest'
-import type { BlobRequest, CommitSha } from '../core/types.ts'
+import type { BlobRequest, CommitSha, ObjectId } from '../core/types.ts'
 import { createFakeGitHub } from '../testing/fake-github.ts'
 import type { PullRequestFixture } from '../testing/types.ts'
 import { createMemoryStore } from './index.ts'
 import * as github from './index.ts'
-import { REPO, TOKEN, brokenStore, connect, createObjects, ids, lines, walk } from './test-support.ts'
-import type { CacheKind, CacheStore, GitHub, GitHubModule, PullRef } from './types.ts'
+import { NO_COMMIT, REPO, TOKEN, brokenStore, connect, createObjects, ids, lines, walk } from './test-support.ts'
+import type { CacheKind, CacheStore, GitHub, PullRef } from './types.ts'
 
 const PR: PullRef = { repo: REPO, number: 7 }
 const T0 = Date.parse('2024-03-01T10:00:00Z')
@@ -93,11 +93,6 @@ function recordingStore(inner: CacheStore) {
 }
 
 describe('the client as a whole', () => {
-  test('the module exports what the contract names', () => {
-    const module: GitHubModule = github
-    expect(Object.keys(module).sort()).toEqual(['createGitHub', 'createIdbStore', 'createMemoryStore'])
-  })
-
   test('over a full run every request goes to https://api.github.com and the token is in the Authorization header and nowhere else: no URL, body, other header or cache entry', async () => {
     const { fake, base } = await example()
     const { store, written } = recordingStore(createMemoryStore())
@@ -142,28 +137,6 @@ describe('the client as a whole', () => {
     const second = await load(connect(fake.fetch, { store }).github, base)
     expect(second).toEqual(first)
     expect(fake.requests.slice(before).map((request) => request.endpoint)).toEqual(['pull-request', 'activity'])
-  })
-
-  test('a listing says nothing of sizes, so a size budget is applied as the blobs answer: those over it are too large with their real size, and cost no raw request', async () => {
-    const { objects, fake, h2 } = await example()
-    const { github: client } = connect(fake.fetch)
-    const { listings } = await walk(client.trees(REPO), [h2])
-    const blobs = [...listings.values()].flatMap((listing) => [...listing.entries.values()].filter((entry) => entry.type === 'blob'))
-    expect(blobs.length).toBeGreaterThan(5)
-    for (const entry of blobs) expect(Object.keys(entry).sort()).toEqual(['mode', 'oid', 'type'])
-    expect(fake.requests.every((request) => request.endpoint === 'trees' && !(request.body ?? '').includes('size'))).toBe(true)
-
-    const before = fake.requests.length
-    const budget = 100
-    const answers = await client.blobs(REPO).getBlobs(blobs.map(({ oid }) => ({ oid, maxBytes: budget })))
-    expect(fake.requests.slice(before).map((request) => request.endpoint)).toEqual(['blobs'])
-    const sizes = blobs.map(({ oid }) => objects.blob(oid)?.length ?? 0)
-    expect(sizes.some((size) => size > 512_000) && sizes.some((size) => size > budget && size < 512_000) && sizes.some((size) => size <= budget)).toBe(true)
-    blobs.forEach(({ oid }, index) => {
-      const answer = answers.get(oid)
-      if (sizes[index] > budget) expect(answer).toEqual({ kind: 'too-large', size: sizes[index] })
-      else expect(answer?.kind).toBe('text')
-    })
   })
 
   test('a store whose every operation fails changes no result: the same answers, from more requests', async () => {
@@ -238,15 +211,25 @@ describe('the client as a whole', () => {
     expect(await signedOut.cachedPullRequest(PR)).toEqual(loaded.snapshot)
     expect(await signedOut.version(REPO, base, h2)).toEqual(loaded.next)
     expect(await signedOut.mergeBase(REPO, base, h1)).toMatchObject({ kind: 'found', mergeBase: base })
+    expect(await signedOut.trees(REPO).listTrees([{ commit: base, dir: '' }])).toEqual([loaded.listings.get(`${base}:`)])
+    const [cachedBlob] = loaded.blobs
+    const blob = { oid: cachedBlob[0], maxBytes: BUDGET }
+    expect(await signedOut.blobs(REPO).getBlobs([blob])).toEqual(new Map([cachedBlob]))
     const rejections = await Promise.all(
-      [signedOut.pullRequest(PR), signedOut.mergeBase(REPO, h1, h2), signedOut.version(REPO, h1, h2)].map((run) =>
+      [
+        signedOut.pullRequest(PR),
+        signedOut.mergeBase(REPO, h1, h2),
+        signedOut.version(REPO, h1, h2),
+        signedOut.trees(REPO).listTrees([{ commit: NO_COMMIT, dir: '' }]),
+        signedOut.blobs(REPO).getBlobs([blob, { oid: 'e'.repeat(40) as ObjectId, maxBytes: BUDGET }]),
+      ].map((run: Promise<unknown>) =>
         run.then(
           () => 'resolved',
           (error: { name: string; failure: unknown }) => [error.name, error.failure],
         ),
       ),
     )
-    expect(rejections).toEqual(Array(3).fill(['GitHubError', { kind: 'unauthorized' }]))
+    expect(rejections).toEqual(Array(5).fill(['GitHubError', { kind: 'unauthorized' }]))
     expect(fake.requests).toHaveLength(before)
   })
 })

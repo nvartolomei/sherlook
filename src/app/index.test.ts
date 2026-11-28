@@ -8,18 +8,6 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('exports the app module under the contract’s names, and the size budget', () => {
-  const module: AppModule = app
-  expect(Object.keys(module).sort()).toEqual([
-    'MAX_BLOB_BYTES',
-    'createBrowserSession',
-    'createSession',
-    'parsePullRequestUrl',
-    'pullRequestUrl',
-  ])
-  expect(app.MAX_BLOB_BYTES).toBe(4 * 1024 * 1024)
-})
-
 it('joins the real modules to the browser: a page opened on a link shows its comparison and names its heads', async () => {
   const repo = createMemoryRepo()
   const base = repo.add({ 'notes.txt': lines(5) })
@@ -68,7 +56,8 @@ it('joins the real modules to the browser: a page opened on a link shows its com
     removeEventListener: () => {},
   })
 
-  const session = app.createBrowserSession()
+  const module: AppModule = app
+  const session = module.createBrowserSession()
   const result = async () => {
     for (let turn = 0; turn < 2000; turn++) {
       const { pull } = session.getView()

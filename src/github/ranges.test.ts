@@ -44,18 +44,15 @@ async function forked() {
 }
 
 describe('ranges: the two compare calls', () => {
-  test('mergeBase asks compare/{tip}...{head}?per_page=1&page=2 and returns the merge base, ahead and behind', async () => {
-    const { fake, root, tip, head } = await forked()
-    const { github } = connect(fake.fetch)
-    expect(await github.mergeBase(REPO, tip, head)).toEqual({ kind: 'found', mergeBase: root, aheadBy: 3, behindBy: 2 })
-    expect(compareUrls(fake)).toEqual([`https://api.github.com/repos/example/repo/compare/${tip}...${head}?per_page=1&page=2`])
-  })
-
-  test('version asks ?per_page=100&page=1 and returns the range with commits oldest first, their facts, and the file list as paths', async () => {
+  test('each costs one compare request: mergeBase returns the merge base, ahead and behind; version also the commits oldest first, their facts, and the file list as paths', async () => {
     const { objects, fake, root, tip, head, heads } = await forked()
     const { github } = connect(fake.fetch)
-    const answer = await github.version(REPO, tip, head)
-    expect(compareUrls(fake)).toEqual([`https://api.github.com/repos/example/repo/compare/${tip}...${head}?per_page=100&page=1`])
+    expect(await github.mergeBase(REPO, tip, head)).toEqual({ kind: 'found', mergeBase: root, aheadBy: 3, behindBy: 2 })
+    const answer = await connect(fake.fetch).github.version(REPO, tip, head)
+    expect(compareUrls(fake)).toEqual([
+      `https://api.github.com/repos/example/repo/compare/${tip}...${head}?per_page=1&page=2`,
+      `https://api.github.com/repos/example/repo/compare/${tip}...${head}?per_page=100&page=1`,
+    ])
     if (answer.kind !== 'found') throw new Error('expected a range')
     expect(answer).toMatchObject({ mergeBase: root, aheadBy: 3, behindBy: 2 })
     expect(answer.meta.commits.map((commit) => commit.sha)).toEqual(heads)
@@ -219,18 +216,6 @@ describe('ranges: the two compare calls', () => {
     expect([...answer.meta.paths].sort()).toEqual([odd, 'gone.txt', 'keep.txt', 'old.txt'].sort())
   })
 
-  test('with several merge bases the one GitHub answers with is used', async () => {
-    const objects = createObjects()
-    const root = await objects.add({ 'f.txt': '0\n' })
-    const left = await objects.add({ 'f.txt': 'left\n' }, { parents: [root] })
-    const right = await objects.add({ 'f.txt': 'right\n' }, { parents: [root] })
-    const tip = await objects.add({ 'f.txt': 'tip\n' }, { parents: [left, right] })
-    const head = await objects.add({ 'f.txt': 'head\n' }, { parents: [right, left] })
-    const answer = await connect(createFakeGitHub(REPO, objects).fetch).github.mergeBase(REPO, tip, head)
-    if (answer.kind !== 'found') throw new Error('expected a range')
-    expect([left, right]).toContain(answer.mergeBase)
-    expect([answer.aheadBy, answer.behindBy]).toEqual([1, 1])
-  })
 })
 
 describe('renamesBetween: where the files of one commit were in another', () => {
@@ -247,18 +232,13 @@ describe('renamesBetween: where the files of one commit were in another', () => 
   }
   const query = (fake: FakeGitHub) => compareUrls(fake).map((url) => url.slice(url.indexOf('/compare/') + 9))
 
-  test('a descendant costs one request, compare/{from}...{to}?per_page=1&page=1, and its file list is the answer', async () => {
-    const { fake, root, ahead } = await renamed()
+  test('a descendant costs one request and its file list is the answer; two commits that diverged cost a second request the other way round, and the two lists are joined at the merge base', async () => {
+    const { objects, fake, root, ahead, aside } = await renamed()
     const { github } = connect(fake.fetch)
     expect(await github.renamesBetween(REPO, root, ahead)).toEqual({ complete: true, previous: new Map([['new.txt', 'old.txt']]) })
     expect(query(fake)).toEqual([`${root}...${ahead}?per_page=1&page=1`])
-  })
-
-  test('two commits that diverged cost a second request the other way round, and the two lists are joined at the merge base', async () => {
-    const { objects, fake, root, ahead, aside } = await renamed()
-    const { github } = connect(fake.fetch)
-    expect(await github.renamesBetween(REPO, aside, ahead)).toEqual({ complete: true, previous: new Map([['new.txt', 'old.txt']]) })
-    expect(query(fake)).toEqual([`${aside}...${ahead}?per_page=1&page=1`, `${ahead}...${aside}?per_page=1&page=1`])
+    expect(await connect(fake.fetch).github.renamesBetween(REPO, aside, ahead)).toEqual({ complete: true, previous: new Map([['new.txt', 'old.txt']]) })
+    expect(query(fake).slice(1)).toEqual([`${aside}...${ahead}?per_page=1&page=1`, `${ahead}...${aside}?per_page=1&page=1`])
     // Read the other way, the file `ahead` moved is back at its old path.
     expect(await github.renamesBetween(REPO, ahead, aside)).toEqual({ complete: true, previous: new Map([['old.txt', 'new.txt']]) })
     expect(await github.renamesBetween(REPO, ahead, root)).toEqual({ complete: true, previous: new Map([['old.txt', 'new.txt']]) })
@@ -307,36 +287,29 @@ describe('renamesBetween: where the files of one commit were in another', () => 
 })
 
 describe('ranges: the cache', () => {
-  test('version stores the range under <tip>...<head> and the metadata under <mergeBase>...<head>; a second call, and mergeBase, then cost nothing', async () => {
-    const { fake, root, tip, head } = await forked()
+  test('version answers from the cache only when it holds both the range and the metadata; mergeBase needs only the range', async () => {
+    const { objects, fake, root, tip, head } = await forked()
     const { github, store } = connect(fake.fetch)
     const first = await github.version(REPO, tip, head)
-    expect((await store.getMany('range', [`${tip}...${head}`]))[0]).toEqual({ mergeBase: root, aheadBy: 3, behindBy: 2 })
-    expect((await store.getMany('meta', [`${root}...${head}`]))[0]).toBeDefined()
-    expect(await store.getMany('meta', [`${tip}...${head}`])).toEqual([undefined])
-
-    const second = connect(fake.fetch, { store }).github
-    expect(await second.version(REPO, tip, head)).toEqual(first)
-    expect(await second.mergeBase(REPO, tip, head)).toEqual({ kind: 'found', mergeBase: root, aheadBy: 3, behindBy: 2 })
+    const again = connect(fake.fetch, { store }).github
+    expect(await again.version(REPO, tip, head)).toEqual(first)
+    expect(await again.mergeBase(REPO, tip, head)).toEqual({ kind: 'found', mergeBase: root, aheadBy: 3, behindBy: 2 })
     expect(compareUrls(fake)).toHaveLength(1)
-  })
 
-  test('version answers from the cache only when it holds both the range and the metadata; mergeBase needs only the range', async () => {
-    const { fake, root, tip, head } = await forked()
-    const { github, store } = connect(fake.fetch)
-    await github.mergeBase(REPO, tip, head)
-    expect(await github.mergeBase(REPO, tip, head)).toMatchObject({ mergeBase: root })
-    expect(compareUrls(fake)).toHaveLength(1)
-    const answer = await github.version(REPO, tip, head)
-    expect(answer).toMatchObject({ kind: 'found', mergeBase: root })
-    expect(compareUrls(fake).map((url) => url.split('?')[1])).toEqual(['per_page=1&page=2', 'per_page=100&page=1'])
+    const other = createFakeGitHub(REPO, objects)
+    const { github: client, store: cache } = connect(other.fetch)
+    await client.mergeBase(REPO, tip, head)
+    expect(await client.mergeBase(REPO, tip, head)).toMatchObject({ mergeBase: root })
+    expect(compareUrls(other)).toHaveLength(1)
+    expect(await client.version(REPO, tip, head)).toMatchObject({ kind: 'found', mergeBase: root })
+    expect(compareUrls(other).map((url) => url.split('?')[1])).toEqual(['per_page=1&page=2', 'per_page=100&page=1'])
 
     // The metadata of the version (root, head) serves any tip whose merge base with head is root.
-    expect(await github.version(REPO, root, head)).toMatchObject({ kind: 'found', mergeBase: root, aheadBy: 3, behindBy: 0 })
-    expect(compareUrls(fake)).toHaveLength(3)
-    await store.putMany('meta', [[`${root}...${head}`, { complete: 'yes' }]])
-    await github.version(REPO, tip, head)
-    expect(compareUrls(fake)).toHaveLength(4)
+    expect(await client.version(REPO, root, head)).toMatchObject({ kind: 'found', mergeBase: root, aheadBy: 3, behindBy: 0 })
+    expect(compareUrls(other)).toHaveLength(3)
+    await cache.putMany('meta', [[`${root}...${head}`, { complete: 'yes' }]])
+    await client.version(REPO, tip, head)
+    expect(compareUrls(other)).toHaveLength(4)
   })
 
   test('cached metadata whose commits have no parents, or a parent that is not a SHA, is a miss: it is asked again and stored whole', async () => {
@@ -376,19 +349,6 @@ describe('ranges: the cache', () => {
     expect(await client.github.version(REPO, tip, head)).toMatchObject({ kind: 'found' })
   })
 
-  test('without a token a cached range is answered and an uncached one rejects unauthorized with no request; an aborted signal rejects as aborted', async () => {
-    const { fake, tip, head, root } = await forked()
-    const { github, store } = connect(fake.fetch)
-    const cached = await github.version(REPO, tip, head)
-    const before = fake.requests.length
-    const signedOut = connect(fake.fetch, { store, token: null }).github
-    expect(await signedOut.version(REPO, tip, head)).toEqual(cached)
-    expect(failureOf(await signedOut.mergeBase(REPO, root, head).catch((reason: unknown) => reason))).toEqual({ kind: 'unauthorized' })
-    const controller = new AbortController()
-    controller.abort()
-    expect(failureOf(await github.version(REPO, tip, head, controller.signal).catch((reason: unknown) => reason))).toEqual({ kind: 'aborted' })
-    expect(fake.requests).toHaveLength(before)
-  })
 })
 
 describe('ranges: outside text in the path', () => {

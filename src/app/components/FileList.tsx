@@ -1,5 +1,5 @@
-import { memo } from 'react'
-import type { ReactNode } from 'react'
+import { memo, useLayoutEffect, useRef } from 'react'
+import type { MouseEvent, ReactNode } from 'react'
 import type { Comparison, ObjectId, Row } from '../../core/types.ts'
 import type { PullRef } from '../../github/types.ts'
 import type { OtherView, PartialRows, ViewName } from '../types.ts'
@@ -147,80 +147,164 @@ function onItsWay(drawing: Drawing, view: ViewName, views: RowViews['views']): b
   return state === 'pending' || state === 'loading' || state === 'ready'
 }
 
-/// One file of the list, in the view it is set to: the list's own row, or
-/// the row of the same file in another view, or one line that says why
-/// there is none. Until the row of the view it is set to is there, it keeps
-/// the diff it drew at the press, and that view's button pulses.
-function ListRow(props: {
-  entry: Entry
-  lists: Lists
-  pr: PullRef
-  four: Four
-  unloaded: 'loading' | 'failed'
-  rowViews: RowViews
-  onLoadLarge: (oids: readonly ObjectId[]) => void
-}): ReactNode {
-  const { entry, lists, pr, rowViews, onLoadLarge } = props
-  const { planned, row } = entry
-  const draw = (view: ViewName) => drawingOf(entry, view, lists, rowViews, props.four)
+/// Where a row's header stood on the screen when its switch was pressed,
+/// and whether the reader has moved since.
+interface Flip {
+  readonly top: number
+  readonly reader: ReaderWatch
+}
+
+/// The reader's own moves: a scroll, a press, a key. Not a scroll the browser
+/// makes itself, as when a page that got shorter pulls the window up.
+interface ReaderWatch {
+  moved(): boolean
+  stop(): void
+}
+
+const READER_MOVES = ['wheel', 'touchmove', 'keydown', 'pointerdown'] as const
+
+function watchReader(): ReaderWatch {
+  let moved = false
+  const stop = (): void => {
+    for (const type of READER_MOVES) window.removeEventListener(type, mark, true)
+  }
+  const mark = (): void => {
+    moved = true
+    stop()
+  }
+  for (const type of READER_MOVES) window.addEventListener(type, mark, { capture: true, passive: true })
+  return { moved: () => moved, stop }
+}
+
+/// The view a file of the list draws now, the view it is set to, and what
+/// it draws. Until the row of the view it is set to is there, it keeps the
+/// diff it drew at the press.
+interface Shown {
+  readonly view: ViewName
+  readonly set: ViewName
+  readonly drawing: Drawing
+}
+
+function shownOf(entry: Entry, lists: Lists, rowViews: RowViews, four: Four): Shown {
+  const { planned } = entry
+  const draw = (view: ViewName) => drawingOf(entry, view, lists, rowViews, four)
   const set = viewOfRow(rowViews.choices, planned.key)
   const prior = rowViews.choices.overrides[planned.key]?.prior
   const wanted = draw(set)
   const held = prior !== undefined && onItsWay(wanted, set, rowViews.views) ? draw(prior) : null
-  const [view, drawing] = prior !== undefined && held?.kind === 'row' ? [prior, held] : [set, wanted]
+  return prior !== undefined && held?.kind === 'row' ? { view: prior, set, drawing: held } : { view: set, set, drawing: wanted }
+}
+
+/// The place of one file in the list, which shows the file in its new view
+/// when its own switch is pressed.
+///
+/// A row whose diff is read from inside has its header stuck to the top of
+/// the window, and its start is above the window. Flipped to a shorter view,
+/// the row can end above the window too, and the next file's header slides
+/// under the pointer; the browser's scroll anchoring cannot help, since what
+/// it would anchor to is what went away. So once the row is drawn in the
+/// view it was set to (`settled`), and unless the reader has moved since the
+/// press, the row starts where its header stood: its header is still under
+/// the pointer, and nothing of the row is above the window.
+function RowSlot({ settled, children }: { settled: boolean; children: ReactNode }): ReactNode {
+  const slot = useRef<HTMLDivElement>(null)
+  const flip = useRef<Flip | null>(null)
+  const press = (event: MouseEvent): void => {
+    if (!(event.target instanceof Element) || event.target.closest('.row-switch button') === null) return
+    const head = slot.current?.querySelector('.file-row-head')
+    flip.current?.reader.stop()
+    flip.current = head == null ? null : { top: head.getBoundingClientRect().top, reader: watchReader() }
+  }
+  useLayoutEffect(() => {
+    const pressed = flip.current
+    const row = slot.current?.querySelector('.file-row')
+    if (pressed === null || row == null || !settled) return
+    flip.current = null
+    pressed.reader.stop()
+    if (pressed.reader.moved()) return
+    // Where the header stands unstuck: under the row's top border.
+    const moved = row.getBoundingClientRect().top + row.clientTop - pressed.top
+    if (moved !== 0) window.scrollBy(0, moved)
+  })
+  return (
+    <div className="file-slot" ref={slot} onClickCapture={press}>
+      {children}
+    </div>
+  )
+}
+
+/// One file of the list, as `shown` says: the list's own row, or the row of
+/// the same file in another view, or one line that says why there is none.
+/// While it keeps the diff it drew at the press, the button of the view it
+/// is set to pulses.
+function ListRow(props: {
+  entry: Entry
+  pr: PullRef
+  unloaded: 'loading' | 'failed'
+  rowViews: RowViews
+  shown: Shown
+  onLoadLarge: (oids: readonly ObjectId[]) => void
+}): ReactNode {
+  const { entry, pr, rowViews, onLoadLarge } = props
+  const { planned, row } = entry
+  const { view, set, drawing } = props.shown
   // A row without its result is not yet known well enough to be found in another view.
   const control = (
     <RowSwitch
       shown={view}
       waiting={view === set ? null : set}
       available={row === null ? [] : rowViews.available}
+      own={set !== rowViews.view}
       words={rowViews.sides}
       onFlip={(name) => rowViews.onFlip(entry, name, view)}
     />
   )
   const words = viewWords(rowViews.sides, view)
   // Keyed by the view drawn: a long diff or a conflict's lines shown in one view are not shown in another.
-  switch (drawing.kind) {
-    case 'unloaded':
-      return <UnloadedRow key={view} planned={planned} state={props.unloaded} control={control} />
-    case 'row':
-      return (
-        <FileRow
-          key={view}
-          pr={pr}
-          four={drawing.four}
-          row={drawing.row}
-          words={words}
-          onLoadLarge={onLoadLarge}
-          control={control}
-          opening={{
-            parts: openedParts(rowViews.choices, planned.key, view),
-            full: rowViews.views[view]?.full[drawing.row.key],
-            onOpen: (part, open, load) => rowViews.onOpen(entry, view, drawing.row.key, part, open, load),
-            onRetry: rowViews.onRetry,
-          }}
-        />
-      )
-    case 'note': {
-      const { found } = drawing
-      return (
-        <RowNote key={view} path={planned.path} control={control}>
-          {found.kind === 'absent' ? (
-            <p className="dim">{notInViewText(view, rowViews.sides)}</p>
-          ) : (
-            <WaitingLine
-              view={awaitedOf(found, view)}
-              other={rowViews.views[awaitedOf(found, view)]}
-              sides={rowViews.sides}
-              onRetry={rowViews.onRetry}
-            />
-          )}
-        </RowNote>
-      )
+  const drawnRow = (): ReactNode => {
+    switch (drawing.kind) {
+      case 'unloaded':
+        return <UnloadedRow key={view} planned={planned} state={props.unloaded} control={control} />
+      case 'row':
+        return (
+          <FileRow
+            key={view}
+            pr={pr}
+            four={drawing.four}
+            row={drawing.row}
+            words={words}
+            onLoadLarge={onLoadLarge}
+            control={control}
+            opening={{
+              parts: openedParts(rowViews.choices, planned.key, view),
+              full: rowViews.views[view]?.full[drawing.row.key],
+              onOpen: (part, open, load) => rowViews.onOpen(entry, view, drawing.row.key, part, open, load),
+              onRetry: rowViews.onRetry,
+            }}
+          />
+        )
+      case 'note': {
+        const { found } = drawing
+        return (
+          <RowNote key={view} path={planned.path} control={control}>
+            {found.kind === 'absent' ? (
+              <p className="dim">{notInViewText(view, rowViews.sides)}</p>
+            ) : (
+              <WaitingLine
+                view={awaitedOf(found, view)}
+                other={rowViews.views[awaitedOf(found, view)]}
+                sides={rowViews.sides}
+                onRetry={rowViews.onRetry}
+              />
+            )}
+          </RowNote>
+        )
+      }
+      default:
+        return unreachable(drawing, null)
     }
-    default:
-      return unreachable(drawing, null)
   }
+  return drawnRow()
 }
 
 /// The unchanged files as rows, header lines only until one is set to
@@ -293,18 +377,14 @@ export const FileList = memo(function FileList(props: FileListProps): ReactNode 
   const pickable = entries.filter((entry) => !unchanged(entry) || entry.planned.key === selected)
   const folded = entries.filter((entry) => unchanged(entry) && entry.planned.key !== selected)
   const shown = selected === null ? pickable : pickable.filter(({ planned }) => planned.key === selected)
-  const drawRow = (entry: Entry) => (
-    <ListRow
-      key={entry.planned.key}
-      entry={entry}
-      lists={lists}
-      pr={pr}
-      four={four}
-      unloaded={unloaded}
-      rowViews={rowViews}
-      onLoadLarge={onLoadLarge}
-    />
-  )
+  const drawRow = (entry: Entry) => {
+    const shown = shownOf(entry, lists, rowViews, four)
+    return (
+      <RowSlot key={entry.planned.key} settled={shown.view === shown.set}>
+        <ListRow entry={entry} pr={pr} unloaded={unloaded} rowViews={rowViews} shown={shown} onLoadLarge={onLoadLarge} />
+      </RowSlot>
+    )
+  }
   const fold = folded.map(drawRow)
 
   return (

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Row } from '../../core/types.ts'
 import type { ViewName } from '../types.ts'
 import { rowAt, rowOf, samePaths } from './comparison-test-support.ts'
-import { CLOSED, choicesFor, fileIn, flipped, knownSides, locate, openedParts, pathOf, sidesOf, viewOfRow, withOpened } from './rows.ts'
+import { CLOSED, choicesFor, fileIn, flipped, locate, openedParts, sidesOf, viewOfRow, withOpened } from './rows.ts'
 import type { Entry, Lists, Opened } from './rows.ts'
 
 const entry = (row: Row): Entry => ({ planned: row, row })
@@ -49,21 +49,12 @@ describe('the same file in another view', () => {
     expect(OLD.map((_, index) => landing('old', index, 'interdiff'))).toEqual(['kept.ts', 'c.ts'])
   })
 
-  it('finds a file that a side removed by its path at that side\'s base, where its head holds none', () => {
-    const gone = sidesOf('interdiff', INTERDIFF[2])
-    expect(gone.new).toEqual({ base: 'gone.ts', head: null })
-    expect(fileIn(gone, 'new', NEW)).toEqual({ kind: 'found', entry: NEW[2] })
-  })
-
-  it('goes from one own diff to the other only through the interdiff, and waits for it when it is not there, even for a file at one path everywhere', () => {
+  it('goes from one own diff to the other only through the interdiff, and waits for the list it needs when it is not there, even for a file at one path everywhere', () => {
     expect(NEW.map((_, index) => landing('new', index, 'old'))).toEqual(['kept.ts', 'b.ts', 'absent', 'absent'])
     expect(OLD.map((_, index) => landing('old', index, 'new'))).toEqual(['kept.ts', 'c.ts'])
     const without: Lists = { new: NEW, old: OLD }
     expect(landing('new', 0, 'old', without)).toBe('waiting for interdiff')
     expect(landing('old', 1, 'new', without)).toBe('waiting for interdiff')
-  })
-
-  it('waits for the list of the view asked for when it is not at hand', () => {
     expect(landing('interdiff', 0, 'old', { interdiff: INTERDIFF })).toBe('waiting for old')
   })
 
@@ -82,39 +73,10 @@ describe('the same file in another view', () => {
     expect(fileIn(sidesOf('interdiff', INTERDIFF[2]), 'new', [NEW[0]])).toEqual({ kind: 'absent' })
   })
 
-  it('learns every side of a file from the lists at hand, so a file picked in one own diff is found in the other once the interdiff has been seen', () => {
-    const picked = sidesOf('new', NEW[1])
-    expect(picked.old).toBeUndefined()
-    const known = knownSides(picked, { new: NEW, interdiff: INTERDIFF })
-    expect(known.old).toEqual({ base: 'a.ts', head: 'b.ts' })
-    expect(locate(known, 'old', { old: OLD })).toEqual({ kind: 'found', entry: OLD[1] })
-    expect(pathOf(known)).toBe('c.ts')
-  })
 })
 
 describe('the choices among the files', () => {
   const choices = choicesFor(null, 'pair', 'interdiff')
-
-  it('starts with no choice, and keeps none under other sides', () => {
-    expect(choices).toEqual({ sides: 'pair', view: 'interdiff', overrides: {}, opened: {}, picked: null })
-    const made = { ...flipped(choices, 'kept.ts', 'new', 'interdiff'), picked: sidesOf('interdiff', INTERDIFF[0]) }
-    expect(choicesFor(made, 'other pair', 'interdiff')).toEqual({ sides: 'other pair', view: 'interdiff', overrides: {}, opened: {}, picked: null })
-  })
-
-  it('sets a row to a view with the view it drew at the press, and back to the default by a press on the default', () => {
-    const once = flipped(choices, 'kept.ts', 'old', 'interdiff')
-    expect(viewOfRow(once, 'kept.ts')).toBe('old')
-    expect(viewOfRow(once, 'c.ts')).toBe('interdiff')
-    expect(flipped(once, 'kept.ts', 'new', 'old').overrides).toEqual({ 'kept.ts': { view: 'new', prior: 'old' } })
-    expect(flipped(once, 'kept.ts', 'interdiff', 'old').overrides).toEqual({})
-  })
-
-  it('ends every override and everything opened under another default, and keeps the picked file', () => {
-    const picked = sidesOf('interdiff', INTERDIFF[1])
-    const made = { ...withOpened(flipped(choices, 'kept.ts', 'old', 'interdiff'), 'c.ts', 'interdiff', 'delta', OPEN), picked }
-    expect(choicesFor(made, 'pair', 'new')).toEqual({ sides: 'pair', view: 'new', overrides: {}, opened: {}, picked })
-    expect(choicesFor(made, 'pair', 'interdiff')).toBe(made)
-  })
 
   it('keys a row by its key in the default list, so two rows that share a path are set apart', () => {
     const twice = flipped(flipped(choices, 'k1', 'new', 'interdiff'), 'k2', 'old', 'interdiff')

@@ -322,7 +322,7 @@ describe('pull request: the activity log', () => {
     }
   })
 
-  test('a later page that fails gives partial with the entries so far and the failure; ten pages that do not reach the creation give partial with no failure', async () => {
+  test('a later page that fails gives partial with the entries so far and the failure, kept through the cache; ten pages that do not reach the creation give partial with no failure', async () => {
     const { commits, fake, fixture } = await setup(2)
     const activity: ActivityEntry[] = Array.from({ length: 1050 }, (_, i) => ({ kind: 'push', before: commits[0], after: commits[1], at: T0 + (i + 1) * MINUTE, actor: 'octo' }))
     fake.addPullRequest({ ...fixture, activity })
@@ -333,7 +333,9 @@ describe('pull request: the activity log', () => {
     const failing = await setup(2)
     failing.fake.addPullRequest({ ...failing.fixture, activity })
     failing.fake.inject({ on: 'activity', after: 2, respond: { status: 403, headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1700000000' } } })
-    const partial = await connect(failing.fake.fetch).github.pullRequest(PR)
+    const { github } = connect(failing.fake.fetch)
+    const partial = await github.pullRequest(PR)
+    expect(await github.cachedPullRequest(PR)).toEqual(partial)
     expect(partial.activity).toMatchObject({
       status: 'partial',
       failure: { kind: 'rate-limited', resetAt: 1_700_000_000_000 },
@@ -386,7 +388,7 @@ describe('pull request: earlier targets', () => {
     expect(endpoints(fake)).not.toContain('refs')
   })
 
-  test('the tip is what the branch held when the pull request last left it, not where it points now; falsified by a tip that has since taken in the head', async () => {
+  test('the tip is what the branch held when the pull request last left it, not where it points now, a push at that instant included; falsified by a tip that has since taken in the head', async () => {
     const { commits, fake, fixture } = await setup(4)
     const [, then, later, head] = commits
     fake.addPullRequest({
@@ -395,18 +397,15 @@ describe('pull request: earlier targets', () => {
       // Left at minutes 1 and 3. The branch moved between the two, and took in the head afterwards.
       branches: { release: [push(null, then, T0), push(then, later, T0 + 2 * MINUTE), push(later, head, T0 + 9 * MINUTE)] },
     })
-    const snapshot = await connect(fake.fetch).github.pullRequest(PR)
-    expect(snapshot.earlierTargets).toEqual([{ name: 'release', tip: later, leftAt: T0 + 3 * MINUTE }])
-  })
+    expect((await connect(fake.fetch).github.pullRequest(PR)).earlierTargets).toEqual([{ name: 'release', tip: later, leftAt: T0 + 3 * MINUTE }])
 
-  test('a push at the instant of the retarget counts, and of two entries the newer one decides', async () => {
-    const { commits, fake, fixture } = await setup(3)
-    fake.addPullRequest({
-      ...fixture,
+    const instant = await setup(3)
+    instant.fake.addPullRequest({
+      ...instant.fixture,
       events: retargets(['release', 'main']),
-      branches: { release: [push(null, commits[1], T0 - MINUTE), push(commits[1], commits[2], T0 + MINUTE)] },
+      branches: { release: [push(null, instant.commits[1], T0 - MINUTE), push(instant.commits[1], instant.commits[2], T0 + MINUTE)] },
     })
-    expect((await connect(fake.fetch).github.pullRequest(PR)).earlierTargets).toEqual([{ name: 'release', tip: commits[2], leftAt: T0 + MINUTE }])
+    expect((await connect(instant.fake.fetch).github.pullRequest(PR)).earlierTargets).toEqual([{ name: 'release', tip: instant.commits[2], leftAt: T0 + MINUTE }])
   })
 
   test('the tip is null when the log does not say: the branch was deleted then, the log starts later, or its pages run out', async () => {
@@ -486,16 +485,5 @@ describe('pull request: the stored snapshot', () => {
       expect(await other.cachedPullRequest(PR)).toBeNull()
     }
     expect(await connect(fake.fetch, { store: brokenStore() }).github.cachedPullRequest(PR)).toBeNull()
-  })
-
-  test('a partial log and an unavailable one keep their failure through the cache', async () => {
-    const { commits, fake, fixture } = await setup(2)
-    const activity: ActivityEntry[] = Array.from({ length: 150 }, (_, i) => ({ kind: 'push', before: commits[0], after: commits[1], at: T0 + (i + 1) * MINUTE, actor: 'octo' }))
-    fake.addPullRequest({ ...fixture, activity })
-    fake.inject({ on: 'activity', after: 1, respond: { status: 500 } })
-    const { github } = connect(fake.fetch)
-    const snapshot = await github.pullRequest(PR)
-    expect(snapshot.activity).toMatchObject({ status: 'partial', failure: { kind: 'http', status: 500 }, entries: { length: 100 } })
-    expect(await github.cachedPullRequest(PR)).toEqual(snapshot)
   })
 })

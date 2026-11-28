@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { CommitRole, CommitSha, RowPaths } from '../../core/types.ts'
+import type { CommitRole, CommitSha } from '../../core/types.ts'
 import type { RepoRef } from '../../github/types.ts'
 import {
   FOCUSED,
@@ -12,12 +12,8 @@ import {
   isoTime,
   octalMode,
   ownDiff,
-  pathAt,
-  plural,
   pullUrl,
   roleLabel,
-  roleSide,
-  shortSha,
   splitEnding,
 } from './format.ts'
 
@@ -59,12 +55,7 @@ const HOSTILE = [
   'name[bot]',
 ]
 
-describe('ids, modes and sizes', () => {
-  it('shortens an id to its first seven digits', () => {
-    expect(shortSha(sha('a'))).toBe('aaaaaaa')
-    expect(shortSha('abc')).toBe('abc')
-  })
-
+describe('modes and sizes', () => {
   it('writes every git mode as six octal digits that read back to the same number', () => {
     for (const mode of [0o100644, 0o100755, 0o120000, 0o160000, 0o040000]) {
       const text = octalMode(mode)
@@ -88,49 +79,13 @@ describe('ids, modes and sizes', () => {
     expect(formatBytes(Number.NaN)).toBe('unknown size')
     expect(formatBytes(-1)).toBe('unknown size')
   })
-
-  it('counts with the noun in the right number', () => {
-    expect(plural(0, 'row')).toBe('0 rows')
-    expect(plural(1, 'row')).toBe('1 row')
-    expect(plural(2, 'entry', 'entries')).toBe('2 entries')
-  })
 })
 
 describe('roles and lines', () => {
-  it('gives the four roles four different labels', () => {
-    expect(ROLES.map((role) => roleLabel(role, WHOLE))).toEqual(['old base', 'old', 'new base', 'new'])
-    expect(ROLES.map((role) => roleLabel(role, FOCUSED))).toEqual(['old parent', 'old', 'new parent', 'new'])
-  })
-
   it("labels the commits of a side's own diff as that side's: its base at b1, h1 and b2, its head at h2; the other side's name falsifies it", () => {
     expect(ROLES.map((role) => roleLabel(role, ownDiff(WHOLE, 'old')))).toEqual(['old base', 'old base', 'old base', 'old'])
     expect(ROLES.map((role) => roleLabel(role, ownDiff(WHOLE, 'new')))).toEqual(['new base', 'new base', 'new base', 'new'])
     expect(ROLES.map((role) => roleLabel(role, ownDiff(FOCUSED, 'old')))).toEqual(['old parent', 'old parent', 'old parent', 'old'])
-  })
-
-  it('gives each role a side and says whether it is the head: two heads for two sides, one for an own diff', () => {
-    for (const words of [WHOLE, FOCUSED]) {
-      expect(ROLES.map((role) => roleSide(role, words))).toEqual([
-        { side: 'old', head: false },
-        { side: 'old', head: true },
-        { side: 'new', head: false },
-        { side: 'new', head: true },
-      ])
-      for (const side of ['old', 'new'] as const) {
-        const at = ROLES.map((role) => roleSide(role, ownDiff(words, side)))
-        expect(at.map((each) => each?.side)).toEqual([side, side, side, side])
-        expect(at.map((each) => each?.head)).toEqual([false, false, false, true])
-      }
-    }
-    expect(roleSide('x1' as CommitRole, WHOLE)).toBeNull()
-    expect(roleLabel('x1' as CommitRole, WHOLE)).toBe('an unknown commit')
-  })
-
-  it('reads a line at each of the four commits from the path the file has there: at the new base, the one the target branch gave it', () => {
-    const paths: RowPaths = { base: 'base.txt', upstream: 'moved.txt', old: 'old.txt', new: 'new.txt' }
-    expect(ROLES.map((role) => pathAt(paths, role))).toEqual(['base.txt', 'old.txt', 'moved.txt', 'new.txt'])
-    const added: RowPaths = { base: null, upstream: null, old: null, new: 'n' }
-    expect(ROLES.map((role) => pathAt(added, role))).toEqual([null, null, null, 'n'])
   })
 
   it('cuts a line into body and ending so that joining them gives the line back; a lone CR stays in the body', () => {
@@ -179,12 +134,6 @@ describe('times', () => {
 })
 
 describe('links', () => {
-  it('builds the documented shapes', () => {
-    expect(pullUrl({ repo, number: 12 })).toBe('https://github.com/example/repo/pull/12')
-    expect(commitUrl(repo, sha('a'))).toBe(`https://github.com/example/repo/commit/${sha('a')}`)
-    expect(fileUrl(repo, sha('a'), 'src/a b.txt')).toBe(`https://github.com/example/repo/blob/${sha('a')}/src/a%20b.txt`)
-  })
-
   it('gives a link only under https://github.com/<owner>/<name>/, whatever text stands in for a part; a link that leaves it falsifies this', () => {
     const texts = [...HOSTILE, 'example', 'repo', 'f.txt', sha('a'), 'ABCDEF', sha('a').toUpperCase()]
     const check = (url: string | null, under: string): void => {

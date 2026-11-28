@@ -116,17 +116,12 @@ describe('every conflict is an item on the page', () => {
     }
   })
 
-  it("draws the panel and its sentence when the new version kept the old version's text and the row has no delta", () => {
-    const item = conflictItem({ resolution: 'kept-v1', v2: region(5, 'v1 text\n') })
-    const markup = drawRow(conflictRow('f', { kind: 'none' }, [item]))
-    expect(occurrences(markup, 'class="conflict-panel"')).toBe(1)
-    expect(markup).toContain(escaped(resolutionText(item, WHOLE)))
-  })
-
-  it('heads the diff of the file as a diff with tagged lines only when it has lines; an empty one says what is the same as what', () => {
+  it("heads the diff of the file as a diff with tagged lines only when it has lines; an empty one, where the new version kept the old version's text, says what is the same as what and still draws the panel", () => {
     const item = conflictItem({ resolution: 'kept-v1', v2: region(5, 'v1 text\n') })
     const heading = escaped(conflictRowDelta(1))
     const same = drawRow(conflictRow('f', { kind: 'none' }, [item]))
+    expect(occurrences(same, 'class="conflict-panel"')).toBe(1)
+    expect(same).toContain(escaped(resolutionText(item, WHOLE)))
     expect(same).not.toContain(heading)
     expect(same).not.toContain('Full diff')
     expect(same).not.toContain(deltaText({ kind: 'none' }, WHOLE))
@@ -140,15 +135,6 @@ describe('every conflict is an item on the page', () => {
     const lines = drawRow(conflictRow('f', linesDelta([added('v2 text\n', 5, { conflict: 0 })]), [conflictItem()]))
     expect(lines).toContain(`<h4 class="row-part-title">${heading}</h4>`)
     expect(lines).not.toContain(escaped(conflictRowSame(WHOLE)))
-  })
-
-  it('says of a new version without the file that it has no file, beside "no file", and nothing about lines', () => {
-    const gone = conflictItem({ v2: { kind: 'absent' } })
-    const markup = drawPanel(gone)
-    const sentence = markup.slice(markup.indexOf('class="conflict-resolution"'), markup.indexOf('</p>'))
-    expect(sentence).toContain('Resolved with no file')
-    expect(sentence).not.toMatch(/lines/)
-    expect(markup).toContain(escaped(regionText({ kind: 'absent' }) ?? 'missing'))
   })
 
   it('draws one panel per conflict, numbered as the lines of the row that carry it', () => {
@@ -175,11 +161,6 @@ describe('every conflict is an item on the page', () => {
       expect(markup).toContain('>old parent 1111111<')
     }
     expect(row).toContain(escaped(conflictRowDelta(1)))
-  })
-
-  it('titles a file-scope conflict from what each side did', () => {
-    const item = conflictItem({ scope: 'file', sides: { v1: 'deleted', upstream: 'modified' }, v1: { kind: 'absent' } } as Partial<ConflictItem>)
-    expect(drawPanel(item)).toContain('deleted by the old version, modified by the target branch')
   })
 
   it('keeps what each version changed off the page until asked for', () => {

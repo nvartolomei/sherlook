@@ -8,14 +8,12 @@
 import type {
   BlobSource,
   CommitSha,
-  Comparison,
-  Delta,
   Entry,
   ObjectId,
   TreeSource,
   UnknownWhy,
 } from '../core/types.ts'
-import type { ActivityEntry, FetchLike, PullRequestSnapshot, RepoRef } from '../github/types.ts'
+import type { ActivityEntry, FetchLike, PullRequestSnapshot } from '../github/types.ts'
 
 // ---------------------------------------------------------------------------
 // In-memory repository (owner: core)
@@ -105,33 +103,6 @@ export interface MemoryRepo extends RepoReader {
   sources(): MemorySources
 }
 
-/// What `src/testing/repo.ts` exports by these names.
-export interface RepoModule {
-  createMemoryRepo(): MemoryRepo
-  /// `count` lines "<prefix> 1\n" ... "<prefix> <count>\n". Default prefix: 'line'.
-  lines(count: number, prefix?: string): string
-  /// Replaces 1-based lines of `text`. A replacement may hold several lines or none.
-  edit(text: string, replacements: Readonly<Record<number, string>>): string
-}
-
-// ---------------------------------------------------------------------------
-// Invariant checks over a result (owner: core)
-
-/// What `src/testing/check.ts` exports by these names. Each check returns one
-/// message per violation and an empty list when the invariant holds.
-export interface CheckModule {
-  /// Rebuilds E's text from H2's text and a row's delta, by undoing the
-  /// hunks. The delta is exact when this equals the expected head. A 'none' delta
-  /// gives `newText`; a 'binary' or 'submodule' delta throws.
-  expectedText(newText: string, delta: Delta): string
-  /// Line numbers are real: every `LineRef` and every 'lines' `Region` in the result (rows'
-  /// deltas, fallbacks, conflicts) names lines of `repo` with that exact text.
-  badLineRefs(repo: MemoryRepo, comparison: Comparison): string[]
-  /// Every row is accounted for: the counts sum to the number of rows, the verdict follows from the
-  /// counts, and each row carries what its status requires.
-  badAccounting(comparison: Comparison): string[]
-}
-
 // ---------------------------------------------------------------------------
 // Fake GitHub API (owner: github)
 
@@ -194,9 +165,4 @@ export interface FakeGitHub {
   /// The blob's content is served altered, by every endpoint.
   damage(oid: ObjectId): void
   inject(fault: FakeFault): void
-}
-
-/// What `src/testing/fake-github.ts` exports by these names.
-export interface FakeGitHubModule {
-  createFakeGitHub(repo: RepoRef, objects: RepoReader): FakeGitHub
 }

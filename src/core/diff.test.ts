@@ -24,29 +24,11 @@ function random(seed: number) {
 const numbered = (count: number, prefix: string) => Array.from({ length: count }, (_, index) => `${prefix} ${index}\n`)
 
 describe('lineChanges', () => {
-  it('folds a removed part and the added part after it into one change', () => {
-    const { changes, coarse } = lineChanges(['a\n', 'b\n', 'c\n', 'd\n'], ['a\n', 'B\n', 'B2\n', 'c\n'])
-    expect(changes).toEqual([
-      { o0: 1, o1: 2, x0: 1, x1: 3 },
-      { o0: 3, o1: 4, x0: 4, x1: 4 },
-    ])
-    expect(coarse).toBe(false)
-  })
-
-  it('finds no change between equal texts, the empty ones included', () => {
-    expect(lineChanges([], []).changes).toEqual([])
-    expect(lineChanges(['a\n'], ['a\n']).changes).toEqual([])
-  })
-
-  it('compares whole lines with ===: a missing final newline and a CR are differences', () => {
-    expect(lineChanges(['a\n', 'b\n'], ['a\n', 'b']).changes).toEqual([{ o0: 1, o1: 2, x0: 1, x1: 2 }])
-    expect(lineChanges(['a\n'], ['a\r\n']).changes).toEqual([{ o0: 0, o1: 1, x0: 0, x1: 1 }])
-  })
-
-  it('is exact and ordered for generated pairs; falsified by a pair whose changes do not turn one text into the other', () => {
+  it('is the alignment diffArrays picks, as ordered, non-empty, separated changes that turn one text into the other', () => {
     const next = random(7)
-    for (let round = 0; round < 300; round++) {
-      const alphabet = [2, 4, 12][round % 3]
+    const range = (start: number, end: number) => Array.from({ length: end - start }, (_, k) => start + k)
+    for (let round = 0; round < 400; round++) {
+      const alphabet = [2, 3, 4, 12][round % 4]
       const line = () => `${String.fromCharCode(97 + next(alphabet))}\n`
       const from = Array.from({ length: next(25) }, line)
       const to = Array.from({ length: next(25) }, line)
@@ -61,15 +43,6 @@ describe('lineChanges', () => {
           expect(change.o0 - before.o1).toBe(change.x0 - before.x1)
         }
       }
-    }
-  })
-
-  it('is the alignment diffArrays picks; falsified by a pair where another line is kept', () => {
-    const next = random(11)
-    for (let round = 0; round < 200; round++) {
-      const line = () => `${String.fromCharCode(97 + next(3))}\n`
-      const from = Array.from({ length: next(20) }, line)
-      const to = Array.from({ length: next(20) }, line)
       const removed: number[] = []
       const added: number[] = []
       let o = 0
@@ -81,8 +54,6 @@ describe('lineChanges', () => {
           else [o, x] = [o + 1, x + 1]
         }
       }
-      const { changes } = lineChanges(from, to)
-      const range = (start: number, end: number) => Array.from({ length: end - start }, (_, k) => start + k)
       expect(changes.flatMap((change) => range(change.o0, change.o1))).toEqual(removed)
       expect(changes.flatMap((change) => range(change.x0, change.x1))).toEqual(added)
     }

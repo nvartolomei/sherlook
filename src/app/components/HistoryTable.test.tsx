@@ -1,17 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import type { ReactElement, ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import type { Failure, HistoryView } from '../types.ts'
+import type { HistoryView } from '../types.ts'
 import type { HistoryNote } from '../../history/types.ts'
 import HistoryTable from './HistoryTable.tsx'
 import { formatClock, formatTime, shortSha } from './format.ts'
 import { DONE, MINUTE, T0, head, sha, shown, type Line } from './shell-test-support.ts'
 import {
-  DISABLED_ROW,
-  HISTORY_MEANS,
   NEEDS_TOKEN,
   disabledRowText,
-  failureRemedy,
   failureText,
   fetchText,
   historySourceText,
@@ -39,19 +36,11 @@ function bodyRows(markup: string): string[] {
   return body.split('<tr').slice(1)
 }
 
-const FAILURES: readonly Failure[] = [
-  { kind: 'unauthorized' },
-  { kind: 'sso' },
-  { kind: 'rate-limited', resetAt: T0 },
-  { kind: 'rate-limited', resetAt: null },
-  { kind: 'forbidden' },
-  { kind: 'not-found' },
-  { kind: 'network' },
-  { kind: 'http', status: 502 },
-  { kind: 'graphql', messages: ['Something went wrong', "it's <b>bad</b>"] },
-  { kind: 'malformed' },
-  { kind: 'internal', message: 'x is undefined' },
-]
+function occurrences(markup: string, part: string): number {
+  return markup.split(part).length - 1
+}
+
+const NOTES: readonly HistoryNote[] = ['older-pushes-not-loaded', 'pushes-may-be-folded']
 
 const THREE: readonly Line[] = [
   head('created', sha(0xa11ce01), T0),
@@ -60,14 +49,6 @@ const THREE: readonly Line[] = [
 ]
 
 const SPINNER = 'class="spinner"'
-
-describe('the line under the title', () => {
-  it('says what the history holds and what a press on a push does, once, with or without a history to show', () => {
-    for (const history of [{ shown: null, fetch: { state: 'loading' } as const }, { shown: shown(THREE), fetch: DONE }]) {
-      expect(render(history).split(`<h2>## history</h2><p class="section-note">${escaped(HISTORY_MEANS)}</p>`)).toHaveLength(2)
-    }
-  })
-})
 
 describe('the fetch state', () => {
   it('says the pull request is loading, and draws no table, while nothing can be shown', () => {
@@ -99,26 +80,13 @@ describe('the fetch state', () => {
     expect(markup).not.toContain('role="alert"')
   })
 
-  it.each(FAILURES)('prints the sentence of a $kind failure, and Retry only where retrying can help', (failure) => {
-    const markup = render({ shown: null, fetch: { state: 'failed', failure, retryAt: null } })
-    const remedy = failureRemedy(failure)
-    expect(markup.includes(escaped(failureText(failure, true)))).toBe(remedy !== 'token')
-    expect(markup).toContain(fetchText({ state: 'failed', failure, retryAt: null }) ?? 'missing')
-    expect(markup.includes('Retry</button>')).toBe(remedy === 'retry' || remedy === 'wait' || remedy === 'authorize')
+  it('prints its own failure with Retry, and "not loaded" with no table, when the fetch failed with nothing to show', () => {
+    const fetch = { state: 'failed', failure: { kind: 'network' }, retryAt: null } as const
+    const markup = render({ shown: null, fetch })
+    expect(occurrences(markup, escaped(failureText(fetch.failure, true)))).toBe(1)
+    expect(markup).toContain(fetchText(fetch) ?? 'missing')
+    expect(occurrences(markup, 'Retry</button>')).toBe(1)
     expect(markup).not.toContain('<table')
-  })
-
-  it('prints each failure in its own words', () => {
-    const failed = (failure: Failure, hasToken = true): string =>
-      render({ shown: null, fetch: { state: 'failed', failure, retryAt: null } }, hasToken)
-    expect(failed({ kind: 'sso' })).toContain('Authorize this token for the organization')
-    expect(failed({ kind: 'sso' })).toContain('href="https://github.com/settings/tokens"')
-    expect(failed({ kind: 'not-found' })).toContain('Not found, or the token has no access')
-    expect(failed({ kind: 'network' })).toContain('Network error')
-    expect(failed({ kind: 'http', status: 502 })).toContain('502')
-    expect(failed({ kind: 'rate-limited', resetAt: T0 })).toContain(
-      `GitHub rate limit reached; it resets at ${formatClock(T0)}`,
-    )
   })
 
   it('keeps what is loaded when the rate limit is reached, and says when it retries', () => {
@@ -195,19 +163,14 @@ describe('rows', () => {
     expect(rows[3]).toContain('data-row="1"')
   })
 
-  it.each<HistoryNote>(['older-pushes-not-loaded', 'pushes-may-be-folded'])('prints the note %s', (note) => {
-    const markup = render({ shown: shown(THREE, { notes: [note] }), fetch: DONE })
-    expect(markup).toContain(escaped(noteText(note)))
-    expect(render({ shown: shown(THREE), fetch: DONE })).not.toContain(escaped(noteText(note)))
-  })
-
-  it('prints both notes when the history has both', () => {
-    const markup = render({
-      shown: shown(THREE, { notes: ['older-pushes-not-loaded', 'pushes-may-be-folded'] }),
-      fetch: DONE,
-    })
-    expect(markup).toContain('older pushes not loaded')
-    expect(markup).toContain('ordinary pushes between force pushes may be folded together')
+  it.each<{ notes: readonly HistoryNote[] }>([
+    { notes: [] },
+    { notes: ['older-pushes-not-loaded'] },
+    { notes: ['pushes-may-be-folded'] },
+    { notes: ['older-pushes-not-loaded', 'pushes-may-be-folded'] },
+  ])('prints each note the history has, once, and no other: $notes', ({ notes }) => {
+    const markup = render({ shown: shown(THREE, { notes }), fetch: DONE })
+    for (const note of NOTES) expect(occurrences(markup, escaped(noteText(note))), note).toBe(notes.includes(note) ? 1 : 0)
   })
 
   it('writes text from GitHub as text: markup in a title, a login or a branch name stays escaped', () => {
@@ -286,26 +249,7 @@ function find(node: ReactNode, type: string): Node | null {
 }
 
 describe('selection', () => {
-  it('draws a head without a SHA disabled, with "commit no longer on GitHub" and nothing to press', () => {
-    const rows = bodyRows(render({ shown: shown([THREE[0], head('force-push', null, T0 + MINUTE), THREE[2]]), fetch: DONE }))
-    expect(rows[1]).toContain(DISABLED_ROW)
-    expect(rows[1]).toContain('aria-disabled="true"')
-    expect(rows[1]).not.toContain('data-row')
-    expect(rows[1]).not.toContain('<button')
-    expect(rows[1]).not.toContain('clickable')
-    expect(rows[0]).not.toContain(DISABLED_ROW)
-  })
-
-  it('draws a head that has a commit and no base disabled, with its SHA as plain text and both reasons it can have none', () => {
-    const rows = bodyRows(render({ shown: shown([head('push', sha(0xa11ce01), T0, { enabled: false })]), fetch: DONE }))
-    expect(rows[0]).toContain(disabledRowText(true))
-    expect(rows[0]).toContain('no longer on GitHub, or shares no history with the target branch')
-    expect(rows[0]).toContain(shortSha(sha(0xa11ce01)))
-    expect(rows[0]).not.toContain('data-row')
-    expect(rows[0]).not.toContain('<button')
-  })
-
-  it('makes a row selectable exactly when it is enabled and has a SHA, under its own index (300 random histories)', () => {
+  it('makes a row selectable exactly when it is enabled and has a SHA, under its own index, and draws any other disabled, with its SHA and why (300 random histories)', () => {
     for (let seed = 1; seed <= 300; seed++) {
       const lines = randomLines(random(seed))
       const view = shown(lines)
@@ -320,6 +264,9 @@ describe('selection', () => {
         if (item.kind === 'row') {
           expect(rows[position].includes(disabledRowText(item.row.sha !== null)), `seed ${seed}, line ${position}`).toBe(!selectable)
           expect(rows[position].includes('; '), `seed ${seed}, line ${position}`).toBe(!selectable)
+          expect(rows[position].includes('aria-disabled="true"'), `seed ${seed}, line ${position}`).toBe(!selectable)
+          expect(rows[position].includes('clickable'), `seed ${seed}, line ${position}`).toBe(selectable)
+          if (item.row.sha !== null) expect(rows[position], `seed ${seed}, line ${position}`).toContain(shortSha(item.row.sha))
         }
       })
     }

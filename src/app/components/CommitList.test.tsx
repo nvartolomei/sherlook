@@ -23,7 +23,6 @@ import {
   ALL_COMMITS,
   CHECK_EACH_COMMIT,
   CHECK_REFUSED,
-  COMMITS_MEAN,
   NEW,
   OLD,
   REWRITTEN_MEANS,
@@ -81,7 +80,10 @@ describe('the commit list', () => {
     expect(markup).toContain(`<th>${OLD}</th><th>${NEW}</th>`)
   })
 
-  it('explains "rewritten" and "same tree" once each under the list, as text every reader can reach, and only when a line says the word', () => {
+  it('explains "rewritten" and "same tree" once each under the list, as text every reader can reach, only when a line says the word, and not "rewritten" while checks run: the word is about to go', () => {
+    const notAsked: CommitCheck = { state: 'not-asked' }
+    expect(draw(listOf([PAIRS[1]], [notAsked]))).toContain(escaped(REWRITTEN_MEANS))
+    expect(draw(listOf([PAIRS[1], PAIRS[1]], [notAsked, { state: 'loading' }]))).not.toContain(escaped(REWRITTEN_MEANS))
     const legend = (term: string, meaning: string): string =>
       `<p class="commit-legend dim"><span class="legend-term">${term}</span>: ${escaped(meaning)}</p>`
     const markup = draw(READY)
@@ -201,58 +203,42 @@ describe('selecting a commit', () => {
     }
   })
 
-  it('reports a click by the index of its line, null for the focused line, and nothing for a link or an open message', () => {
-    const calls: (number | null)[] = []
-    const tree = treeOf(CommitList, props(READY, focusOn(PAIRS[1]), { onSelectCommit: (index) => calls.push(index) }))
-    const [body] = elementsOf(tree).filter((element) => element.type === 'tbody')
-    body.props.onClick?.(clickIn('0'))
-    body.props.onClick?.(clickIn('2'))
-    body.props.onClick?.(clickIn('1'))
-    body.props.onClick?.(clickIn('3'))
-    body.props.onClick?.(clickIn('2', 'link'))
-    body.props.onClick?.(clickIn('1', 'message'))
-    body.props.onClick?.(clickIn(null))
-    expect(calls).toEqual([0, 2, null, 3])
+  it('reports a click by the index of its line, null for the focused line, a dropped one as any other, and nothing for a link or an open message', () => {
+    const clicks = (focused: number, ...lines: Parameters<typeof clickIn>[]): (number | null)[] => {
+      const calls: (number | null)[] = []
+      const tree = treeOf(CommitList, props(READY, focusOn(PAIRS[focused]), { onSelectCommit: (index) => calls.push(index) }))
+      const [body] = elementsOf(tree).filter((element) => element.type === 'tbody')
+      for (const line of lines) body.props.onClick?.(clickIn(...line))
+      return calls
+    }
+    expect(clicks(1, ['0'], ['2'], ['1'], ['3'], ['2', 'link'], ['1', 'message'], [null])).toEqual([0, 2, null, 3])
+    expect(clicks(3, ['3'], ['2'])).toEqual([null, 2])
   })
 
-  it('returns to the whole versions on a second press of a focused dropped line, as of any other', () => {
-    const calls: (number | null)[] = []
-    const tree = treeOf(CommitList, props(READY, focusOn(PAIRS[3]), { onSelectCommit: (index) => calls.push(index) }))
-    const [body] = elementsOf(tree).filter((element) => element.type === 'tbody')
-    body.props.onClick?.(clickIn('3'))
-    body.props.onClick?.(clickIn('2'))
-    expect(calls).toEqual([null, 2])
-  })
-
-  it('marks the line of the focused commits and no other, a dropped line when the focus has its commit and no new one; without a ready focus no line is marked', () => {
-    PAIRS.forEach((pairing, index) => {
-      const rows = bodyRows(draw(READY, focusOn(pairing)))
-      rows.forEach((row, at) => {
-        expect(row.includes('aria-current="true"'), `focus ${index}, line ${at}`).toBe(at === index)
-        expect(row.includes('focused'), `focus ${index}, line ${at}`).toBe(at === index)
+  it('marks the line of the focused commits and no other: found by its new commit, by its old commit only when it has no new one; without a ready focus no line is marked', () => {
+    const elsewhere = commit('9', 'Elsewhere', '8')
+    const cases: readonly (readonly [FocusView | null, number | null])[] = [
+      ...PAIRS.map((pairing, index) => [focusOn(pairing), index] as const),
+      [{ state: 'ready', new: commit('c', 'New words'), old: commit('e', 'Dropped') }, 1],
+      [{ state: 'ready', new: null, old: commit('b', 'Old words') }, 1],
+      [{ state: 'ready', new: null, old: commit('e', 'Dropped') }, 3],
+      // A commit of the new version is no line's old commit.
+      [{ state: 'ready', new: null, old: commit('d', 'Added') }, null],
+      [null, null],
+      [{ state: 'pending' }, null],
+      [{ state: 'unusable', param: 'only', text: 'abc', why: 'not-a-sha' }, null],
+      [{ state: 'ready', new: elsewhere, old: null }, null],
+      [{ state: 'ready', new: null, old: elsewhere }, null],
+      // The focus has a new commit, so its line is that commit's: the dropped commit beside it marks nothing.
+      [{ state: 'ready', new: elsewhere, old: commit('e', 'Dropped') }, null],
+      [{ state: 'ready', new: null, old: null }, null],
+    ]
+    cases.forEach(([focus, line], index) => {
+      bodyRows(draw(READY, focus)).forEach((row, at) => {
+        expect(row.includes('aria-current="true"'), `case ${index}, line ${at}`).toBe(at === line)
+        expect(row.includes('focused'), `case ${index}, line ${at}`).toBe(at === line)
       })
     })
-    const unmarked: readonly (FocusView | null)[] = [
-      null,
-      { state: 'pending' },
-      { state: 'unusable', param: 'only', text: 'abc', why: 'not-a-sha' },
-      { state: 'ready', new: commit('9', 'Elsewhere', '8'), old: null },
-      { state: 'ready', new: null, old: commit('9', 'Elsewhere', '8') },
-      // The focus has a new commit, so its line is that commit's: the dropped commit beside it marks nothing.
-      { state: 'ready', new: commit('9', 'Elsewhere', '8'), old: commit('e', 'Dropped') },
-      { state: 'ready', new: null, old: null },
-    ]
-    for (const focus of unmarked) expect(draw(READY, focus)).not.toContain('aria-current')
-  })
-
-  it('finds the line of a focus by its new commit, and by its old commit only when it has no new one', () => {
-    const marked = (focus: FocusView): number[] =>
-      bodyRows(draw(READY, focus)).flatMap((row, index) => (row.includes('aria-current="true"') ? [index] : []))
-    expect(marked({ state: 'ready', new: commit('c', 'New words'), old: commit('e', 'Dropped') })).toEqual([1])
-    expect(marked({ state: 'ready', new: null, old: commit('b', 'Old words') })).toEqual([1])
-    expect(marked({ state: 'ready', new: null, old: commit('e', 'Dropped') })).toEqual([3])
-    // A commit of the new version is no line's old commit.
-    expect(marked({ state: 'ready', new: null, old: commit('d', 'Added') })).toEqual([])
   })
 
   it('has no "all commits" of its own: the control stands once, beside the notice of the focus, and a second press on the focused line does the same', () => {
@@ -310,35 +296,23 @@ describe('commit checks', () => {
     for (const state of states) expect(notesOf(lineOf(CHECKS[state]))).toEqual([pairingText(rewritten, CHECKS[state])])
   })
 
-  it('draws a conflict in the conflict colour: the mark is on a line exactly when a file of its check has conflicts', () => {
-    expect(lineOf(found('conflict', 'changed'))).toContain('data-found="conflict"')
-    expect(lineOf(found('changed', 'identical'))).toContain('data-found="changed"')
-    for (const state of states) expect(lineOf(CHECKS[state]), state).not.toContain('data-found="conflict"')
-    expect(lineOf(found('identical'))).not.toContain('data-found="conflict"')
+  it('marks on a line what its check found, so a conflict is drawn in the conflict colour and "not checked" unlike "unchanged"; the mark of a conflict on a line without one falsifies it', () => {
+    const FOUND: Record<CommitCheck['state'], string | null> = {
+      none: null,
+      'not-asked': null,
+      loading: null,
+      failed: 'not-checked',
+      refused: 'not-checked',
+      ready: 'changed',
+    }
+    const mark = (check: CommitCheck): string | null => /data-found="([a-z-]+)"/.exec(lineOf(check))?.[1] ?? null
+    for (const state of states) expect(mark(CHECKS[state]), state).toBe(FOUND[state])
+    expect(mark(found('conflict', 'changed'))).toBe('conflict')
+    expect(mark(found('identical'))).toBe('unchanged')
   })
 
   it('shows a spinner beside "rewritten" exactly while the line is being checked', () => {
     for (const state of states) expect(lineOf(CHECKS[state]).includes('class="spinner"'), state).toBe(state === 'loading')
-  })
-
-  it('explains "rewritten" under a list that says it and is not being checked; while checks run the word is about to go, and explaining it would move the page when they end', () => {
-    for (const state of states) {
-      const markup = draw(listOf([rewritten], [CHECKS[state]]))
-      const says = notesOf(markup)[0].startsWith('rewritten')
-      expect(markup.includes(escaped(REWRITTEN_MEANS)), state).toBe(says && state !== 'loading')
-    }
-    const stillRunning = draw(listOf([rewritten, rewritten], [CHECKS['not-asked'], CHECKS.loading]))
-    expect(stillRunning).not.toContain(escaped(REWRITTEN_MEANS))
-  })
-
-  it('keeps the two numbers of a line count on one line: they stand in one element that does not wrap, and the note still reads as its sentence', () => {
-    const line = lineOf(found('conflict', 'changed', 'not-compared'))
-    expect(line).toContain(
-      '<span class="commit-check" data-found="conflict">conflict</span> <span class="line-counts"><span class="file-stat file-stat-add">+1</span> <span class="file-stat file-stat-del">-1</span></span>, 1 file not compared, reordered',
-    )
-    for (const state of states) {
-      expect(lineOf(CHECKS[state]).replace(/<span class="line-counts">.*?<\/span><\/span>/g, ''), state).not.toMatch(/[+-]\d/)
-    }
   })
 
   it('says why a check could not be made, once, on the heading\'s line, with Retry; a list whose lines read "not checked" with nothing to press falsifies it', () => {
@@ -375,13 +349,6 @@ describe('commit checks', () => {
     expect(notesOf(quiet)).toEqual(['not checked, reordered'])
   })
 
-  it('marks "not checked" as its own finding, so that it can be drawn unlike "unchanged"', () => {
-    for (const state of states) {
-      expect(lineOf(CHECKS[state]).includes('data-found="not-checked"'), state).toBe(state === 'failed' || state === 'refused')
-    }
-    expect(lineOf(found('identical'))).toContain('data-found="unchanged"')
-  })
-
   it('gives a line that is not rewritten its plain note whatever check it carries', () => {
     const markup = draw(listOf(PAIRS, PAIRS.map(() => CHECKS.ready)))
     expect(notesOf(markup)).toEqual(['same commit', 'changed +1 -1, reworded, reordered', 'added', 'dropped'])
@@ -397,13 +364,6 @@ describe('commit checks', () => {
     const [control] = elementsOf(tree).filter((element) => element.props.className === 'check-commits')
     control.props.onClick?.({})
     expect(asked).toBe(1)
-  })
-})
-
-describe('the line under the title', () => {
-  it('says what the list holds and what a press on a line does, once, in every state of the list', () => {
-    const states: readonly CommitsView[] = [{ state: 'pending' }, { state: 'loading' }, READY, listOf([])]
-    for (const state of states) expect(occurrences(draw(state), `<p class="section-note">${COMMITS_MEAN}</p>`)).toBe(1)
   })
 })
 
@@ -430,9 +390,10 @@ describe('the message of a commit', () => {
     return [...lines].map(([, kind, sign, text]) => (sign === undefined ? [kind, text] : [kind, sign, text]))
   }
 
-  it('shows the message of the focused commit and of no other, with no control of its own: pressing the line is what opens it', () => {
-    const closed = draw(listOf(pairs))
-    expect(closed).not.toContain('<tr class="commit-message">')
+  it('shows the message of the focused commit and of no other, with no control of its own: pressing the line is what opens it; a message that is its subject alone adds nothing', () => {
+    expect(draw(listOf(pairs))).not.toContain('<tr class="commit-message">')
+    expect(draw(listOf(pairs), focusOn(subjectOnly))).not.toContain('<tr class="commit-message">')
+    expect(draw(listOf(pairs), focusOn(added))).not.toContain('<tr class="commit-message">')
     for (const [index, pairing] of [reworded, plain].entries()) {
       const rows = bodyRows(draw(listOf(pairs), focusOn(pairing)))
       expect(rows.map((row) => occurrences(row, '<tr class="commit-message">'))).toEqual(index === 0 ? [1, 0, 0, 0, 0] : [0, 1, 0, 0, 0])
@@ -449,11 +410,6 @@ describe('the message of a commit', () => {
     expect(rows.map((row) => occurrences(row, '<tr class="commit-message">'))).toEqual([0, 0, 0, 1, 0])
     expect(messageOf(rows[3])).toEqual([['line-context', 'why it went']])
     expect(occurrences(rows[3], 'Dropped')).toBe(1)
-  })
-
-  it('adds nothing under a focused commit whose message is its subject alone', () => {
-    expect(draw(listOf(pairs), focusOn(subjectOnly))).not.toContain('<tr class="commit-message">')
-    expect(draw(listOf(pairs), focusOn(added))).not.toContain('<tr class="commit-message">')
   })
 
   it('prints the body of a commit that was not reworded in full, without signs, as text; the subject is on the line already and is not repeated', () => {

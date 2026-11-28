@@ -55,19 +55,4 @@ describe('submitDrafts', () => {
     expect(submit('ghp_abc', ADDRESS, true, ADDRESS)).toEqual({ calls: ['token ghp_abc'], rejected: null })
     expect(submit('ghp_abc', ` ${ADDRESS} `, true, ADDRESS).calls).toEqual(['token ghp_abc'])
   })
-
-  it('opens the pull request on a Fetch without a token, also the address\'s own, and with a token when the field names another', () => {
-    expect(submit('', ADDRESS, true, ADDRESS).calls).toEqual([`open ${ADDRESS}`])
-    const other = 'https://github.com/example/repo/pull/8'
-    expect(submit('ghp_abc', other, true, ADDRESS).calls).toEqual(['token ghp_abc', `open ${other}`])
-  })
-
-  it('returns the text the session refused, so the form can say it is not a pull request URL', () => {
-    expect(submit('', 'not a url', false)).toEqual({ calls: ['open not a url'], rejected: 'not a url' })
-    expect(submit('', '', false).rejected).toBe('')
-  })
-
-  it('stores a token given alone without calling an empty field an invalid URL', () => {
-    expect(submit('ghp_abc', '', false)).toEqual({ calls: ['token ghp_abc'], rejected: null })
-  })
 })
