@@ -139,6 +139,7 @@ export default function App({ session }: { session: Session }): ReactNode {
         <ComparisonSection
           pr={pull.pr}
           comparison={pull.comparison}
+          branch={pull.history.shown?.snapshot.baseRefName}
           hasToken={view.hasToken}
           printList={prints.list}
           printResult={prints.result}

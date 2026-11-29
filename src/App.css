@@ -12,6 +12,7 @@
   --bg-del: #ffebe9;
   --color-conflict: #9a6700;
   --bg-conflict: #fff8c5;
+  --color-mark: #0969da;
   --font-sm: 12px;
   --page-pad: 24px;
   /* A file header's height: a line of the path (14px at 1.4), 8px above and
@@ -54,6 +55,7 @@
     --bg-del: #2d1619;
     --color-conflict: #d29922;
     --bg-conflict: #2b2410;
+    --color-mark: #4493f8;
     --glass-shadow: 0 4px 16px rgb(0 0 0 / 0.5);
   }
 
@@ -636,6 +638,7 @@ label {
 }
 
 .file-entry {
+  position: relative;
   display: inline-flex;
   align-items: baseline;
   gap: 6px;
@@ -652,6 +655,27 @@ label {
 
 .file-entry-path {
   overflow-wrap: anywhere;
+}
+
+/* A file with changes in the interdiff, where another view is drawn: a
+   corner on its header and its picker entry, and on the interdiff button.
+   On a bordered button it covers the border's corner. */
+.interdiff-mark {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 8px;
+  height: 8px;
+  background: var(--color-mark);
+  clip-path: polygon(0 0, 100% 0, 0 100%);
+}
+
+.file-entry > .interdiff-mark,
+.view-choice > .interdiff-mark {
+  top: -1px;
+  left: -1px;
+  width: 7px;
+  height: 7px;
 }
 
 .file-entry:hover,
@@ -945,7 +969,6 @@ label {
 
 .long-toggle,
 .conflict-lines,
-.conflict-more,
 .load-anyway,
 .failure-retry,
 .all-commits,
@@ -1116,24 +1139,12 @@ label {
   color: var(--color-conflict);
 }
 
-.conflict-resolution,
-.conflict-part-head {
+.conflict-resolution {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 2px 16px;
-}
-
-.conflict-resolution {
   padding: 6px 12px 0;
-}
-
-.conflict-part-head {
-  padding: 8px 12px 2px;
-}
-
-.conflict-part-head .conflict-part-title {
-  padding: 0;
 }
 
 .conflict-sides {
@@ -1143,10 +1154,6 @@ label {
 
 .conflict-side + .conflict-side {
   border-left: 1px solid var(--border);
-}
-
-.conflict-more {
-  margin: 8px 12px 0;
 }
 
 .commit-table-wrapper {
@@ -1220,6 +1227,7 @@ label {
 }
 
 .view-choice {
+  position: relative;
   padding: 1px 8px;
   border: 1px solid var(--border);
   background: transparent;
@@ -1232,9 +1240,10 @@ label {
   margin-left: -1px;
 }
 
+/* Above its neighbours, which share its borders. */
 .view-choice:hover:enabled,
 .view-choice[aria-pressed='true'] {
-  position: relative;
+  z-index: 1;
   background: var(--bg-hover);
   border-color: var(--text-dim);
 }
@@ -1245,8 +1254,7 @@ label {
 
 /* Above its neighbours, so that none of them covers the focus ring. */
 .view-choice:focus-visible {
-  position: relative;
-  z-index: 1;
+  z-index: 2;
 }
 
 .view-choice:disabled {

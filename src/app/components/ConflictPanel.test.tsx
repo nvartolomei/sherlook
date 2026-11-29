@@ -16,20 +16,16 @@ import {
 } from './comparison-test-support.ts'
 import { ConflictLines, ConflictPanel } from './ConflictPanel.tsx'
 import { FileRow } from './FileRow.tsx'
-import { LONG_LINES } from './Hunks.tsx'
 import type { Words } from './text.ts'
 import {
   FOCUSED,
   WHOLE,
-  bothChangesText,
   conflictLinesText,
   conflictPartTitle,
   conflictRowDelta,
   conflictRowSame,
   conflictTitle,
   deltaText,
-  longLinesText,
-  regionText,
   resolutionText,
 } from './text.ts'
 
@@ -40,19 +36,12 @@ function drawPanel(item: ConflictItem, index = 0, words: Words = WHOLE): string 
   return renderToStaticMarkup(<ConflictPanel pr={PR} four={FOUR} paths={PATHS} item={item} index={index} words={words} />)
 }
 
-function drawLines(item: ConflictItem): string {
-  return renderToStaticMarkup(<ConflictLines pr={PR} four={FOUR} paths={PATHS} item={item} words={WHOLE} />)
+function drawLines(item: ConflictItem, words: Words = WHOLE): string {
+  return renderToStaticMarkup(<ConflictLines pr={PR} four={FOUR} paths={PATHS} item={item} words={words} />)
 }
 
 function drawRow(row: Row, words: Words = WHOLE): string {
   return renderToStaticMarkup(<FileRow pr={PR} four={FOUR} row={row} words={words} onLoadLarge={noop} control={null} />)
-}
-
-/// What a region must leave on the page: each of its lines, or the words that stand for it.
-function regionMarks(side: Region): string[] {
-  const words = regionText(side)
-  if (words !== null) return [escaped(words)]
-  return side.kind === 'lines' ? side.lines.map((line) => `<span class="line-code">${escaped(line.trimEnd())}</span>`) : []
 }
 
 const REGIONS: readonly Region[] = [
@@ -63,56 +52,50 @@ const REGIONS: readonly Region[] = [
   { kind: 'submodule', commit: oid('c') },
 ]
 const RESOLUTIONS: readonly ConflictItem['resolution'][] = ['kept-v1', 'took-upstream', 'upstream-then-v1', 'v1-then-upstream', 'other']
-const CHANGES: readonly Delta[] = [
-  linesDelta([removed('base text\n', 5, { left: { at: 'b1', line: 5 } }), added('upstream text\n', 5, { right: { at: 'b2', line: 5 } })]),
-  { kind: 'binary' },
-  { kind: 'submodule', from: oid('a'), to: oid('b') },
-]
+const CHANGES: readonly Delta[] = [{ kind: 'binary' }, { kind: 'submodule', from: oid('a'), to: oid('b') }]
+const PARTS = ['upstream', 'v1', 'v2'] as const
+
+/// Each part of a panel's lines, from its own mark to the next one's.
+function partsOf(markup: string): string[] {
+  const starts = PARTS.map((part) => markup.indexOf(`data-part="${part}"`))
+  return starts.map((start, index) => markup.slice(start, starts[index + 1]))
+}
 
 describe('every conflict is an item on the page', () => {
-  it("shows the old version's text, the target branch's change and the new version's text for every resolution and every kind of side; a panel missing one falsifies it", () => {
-    let panels = 0
+  it("shows the target branch's change first, then the old push's diff and the new push's, each in its own commits, for every resolution and every kind of side and change; a part missing or out of order falsifies it", () => {
     for (const resolution of RESOLUTIONS) {
-      for (const v1 of REGIONS) {
-        for (const v2 of REGIONS) {
-          for (const upstreamChange of CHANGES) {
-            const item = conflictItem({ resolution, v1, v2, upstreamChange })
-            const panel = drawPanel(item)
-            expect(panel).toContain(escaped(conflictTitle(item, WHOLE)))
-            expect(panel).toContain(`<p>${escaped(resolutionText(item, WHOLE))}</p>`)
-            const markup = drawLines(item)
-            expect(markup).toContain(escaped(conflictPartTitle('sides', WHOLE)))
-            expect(markup).toContain(escaped(conflictPartTitle('upstream', WHOLE)))
-            const v1Side = markup.slice(markup.indexOf('data-side="v1"'), markup.indexOf('data-side="v2"'))
-            const v2Side = markup.slice(markup.indexOf('data-side="v2"'), markup.indexOf('data-part="upstream"'))
-            const upstream = markup.slice(markup.indexOf('data-part="upstream"'))
-            for (const mark of regionMarks(v1)) expect(v1Side).toContain(mark)
-            for (const mark of regionMarks(v2)) expect(v2Side).toContain(mark)
-            expect(v1Side).toContain('>old 2222222<')
-            expect(v2Side).toContain('>new 4444444<')
-            if (upstreamChange.kind === 'lines') {
-              expect(upstream).toContain('<span class="line-code">base text</span>')
-              expect(upstream).toContain('<span class="line-code">upstream text</span>')
-            } else {
-              expect(upstream).toContain(escaped(deltaText(upstreamChange, WHOLE)))
-            }
-            panels += 1
-          }
-        }
+      for (const v2 of REGIONS) {
+        const item = conflictItem({ resolution, v2 })
+        const panel = drawPanel(item)
+        expect(panel).toContain(escaped(conflictTitle(item, WHOLE)))
+        expect(panel).toContain(`<p>${escaped(resolutionText(item, WHOLE))}</p>`)
+        const markup = drawLines(item)
+        const starts = PARTS.map((part) => markup.indexOf(`data-part="${part}"`))
+        expect(starts[0]).toBeGreaterThan(-1)
+        expect(starts).toEqual([...starts].sort((a, b) => a - b))
+        for (const part of PARTS) expect(markup).toContain(escaped(conflictPartTitle(part, WHOLE)))
+        const [upstream, v1Part, v2Part] = partsOf(markup)
+        const line = (text: string) => `<span class="line-code">${text}</span>`
+        for (const text of ['base text', 'upstream text']) expect(upstream).toContain(line(text))
+        for (const text of ['base text', 'v1 text']) expect(v1Part).toContain(line(text))
+        for (const text of ['upstream text', 'v2 text']) expect(v2Part).toContain(line(text))
+        expect(v1Part).toContain('>old 2222222<')
+        expect(v2Part).toContain('>new 4444444<')
       }
     }
-    expect(panels).toBe(RESOLUTIONS.length * REGIONS.length * REGIONS.length * CHANGES.length)
+    for (const change of CHANGES) {
+      const markup = drawLines(conflictItem({ upstreamChange: change, v1Change: change, v2Change: change }))
+      for (const part of partsOf(markup)) expect(part).toContain(escaped(deltaText(change, WHOLE)))
+    }
   })
 
-  it('draws the lines of a conflict unasked only where the new version wrote lines of its own; every other panel is its title, its sentence and one control', () => {
+
+  it("folds the lines of every conflict until asked for, whatever the resolution: the file's diff shows the result, and each panel is its title, its sentence and one control", () => {
     for (const resolution of RESOLUTIONS) {
-      const item = conflictItem({ resolution })
-      const markup = drawPanel(item)
-      const open = resolution === 'other'
-      expect(markup, resolution).toContain(`<button type="button" class="conflict-lines" aria-expanded="${open}">${escaped(conflictLinesText(open))}</button>`)
-      expect(markup.includes(escaped(conflictPartTitle('sides', WHOLE))), resolution).toBe(open)
-      expect(markup.includes('data-part="upstream"'), resolution).toBe(open)
-      expect(markup.includes('hunk-line'), resolution).toBe(open)
+      const markup = drawPanel(conflictItem({ resolution }))
+      expect(markup, resolution).toContain(`<button type="button" class="conflict-lines" aria-expanded="false">${escaped(conflictLinesText(false))}</button>`)
+      for (const part of PARTS) expect(markup.includes(`data-part="${part}"`), resolution).toBe(false)
+      expect(markup.includes('hunk-line'), resolution).toBe(false)
     }
   })
 
@@ -152,35 +135,14 @@ describe('every conflict is an item on the page', () => {
 
   it('speaks of commits and their parents in a focus: the panel and the row then name no version, base or target branch', () => {
     const item = conflictItem()
-    const panel = drawPanel(item, 0, FOCUSED)
+    const panel = drawPanel(item, 0, FOCUSED) + drawLines(item, FOCUSED)
     const row = drawRow(conflictRow('f', linesDelta([added('v2 text\n', 5, { conflict: 0 })]), [item]), FOCUSED)
     for (const markup of [panel, row]) {
       expect(markup).not.toMatch(/version|target branch|\b(old|new) base\b/)
       expect(markup).toContain(escaped(conflictTitle(item, FOCUSED)))
       expect(markup).toContain(escaped(resolutionText(item, FOCUSED)))
-      expect(markup).toContain('>old parent 1111111<')
     }
+    expect(panel).toContain('>old parent 1111111<')
     expect(row).toContain(escaped(conflictRowDelta(1)))
-  })
-
-  it('keeps what each version changed off the page until asked for', () => {
-    const markup = drawPanel(conflictItem())
-    expect(markup).not.toContain(escaped(conflictPartTitle('v1', WHOLE)))
-    expect(markup).not.toContain(escaped(conflictPartTitle('v2', WHOLE)))
-    expect(markup).toContain(`aria-expanded="false">${escaped(bothChangesText(false, WHOLE))}</button>`)
-  })
-
-  it(`folds the text before and after the rebase together when the two have more than ${LONG_LINES} lines together, and draws both otherwise: one column drawn beside one folded falsifies it`, () => {
-    const lines = (count: number) => region(1, ...Array.from({ length: count }, (_, index) => `line ${index}\n`))
-    const sides = (markup: string) => [
-      markup.slice(markup.indexOf('data-side="v1"'), markup.indexOf('data-side="v2"')),
-      markup.slice(markup.indexOf('data-side="v2"'), markup.indexOf('data-part="upstream"')),
-    ]
-    const long = drawLines(conflictItem({ v1: lines(1), v2: lines(LONG_LINES) }))
-    for (const side of sides(long)) expect(side).not.toContain('hunk-line')
-    expect(occurrences(long, longLinesText(false, LONG_LINES + 1))).toBe(1)
-    const short = drawLines(conflictItem({ v1: lines(1), v2: lines(LONG_LINES - 1) }))
-    for (const side of sides(short)) expect(side).toContain('hunk-line')
-    expect(short).not.toContain('class="long-toggle"')
   })
 })

@@ -81,6 +81,32 @@ export const WHOLE: Words = {
   own: null,
 }
 
+/// A branch name inside a sentence, between the isolate marks of Unicode's
+/// bidirectional algorithm: a name in a right-to-left script cannot reorder
+/// the words around it, and the page finds the name there to set it apart.
+export function branchName(name: string): string {
+  return `\u2068${name}\u2069`
+}
+
+/// The marks `branchName` puts around a name, as a pattern that captures it.
+export const BRANCH_NAME = /\u2068([^\u2069]*)\u2069/
+
+const byBranch = new Map<string, Words>()
+
+/// The words for two whole pushes of a pull request that merges into
+/// `branch`: the target branch is named. Null keeps `WHOLE`'s words. The
+/// same branch gives the same object, so that what is drawn with it is not
+/// drawn again.
+export function wholeWords(branch: string | null): Words {
+  if (branch === null) return WHOLE
+  let words = byBranch.get(branch)
+  if (words === undefined) {
+    words = { ...WHOLE, third: branchName(branch), thirdBy: `on ${branchName(branch)}` }
+    byBranch.set(branch, words)
+  }
+  return words
+}
+
 /// The words for one commit of each push, compared alone. What changed
 /// under the old commit is everything between the two parents: the target
 /// branch's change and the pull request's earlier commits. No one side made

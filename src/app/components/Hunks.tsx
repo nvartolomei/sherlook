@@ -1,6 +1,6 @@
 import { memo, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
-import type { CommitRole, CommitSha, Delta, DiffLine, Hunk, LineRef, Region, RowPaths } from '../../core/types.ts'
+import type { CommitRole, CommitSha, Delta, DiffLine, Hunk, LineRef, RowPaths } from '../../core/types.ts'
 import type { PullRef } from '../../github/types.ts'
 import type { FullRowView } from '../types.ts'
 import { RetryButton } from './FailureNotice.tsx'
@@ -25,9 +25,9 @@ import {
   gapText,
   longLinesText,
   newBaseLine,
-  regionText,
   upstreamLine,
 } from './text.ts'
+import { Prose } from './Prose.tsx'
 
 /// The four commits of the comparison, by role.
 export type Four = Readonly<Record<CommitRole, CommitSha>>
@@ -352,12 +352,12 @@ export const Hunks = memo(function Hunks({ pr, four, paths, delta, words, openin
         {commitHead(layout.right.role, pr, four, paths, words)}
         {layout.left.marked ? (
           <span className="hunks-legend">
-            <span className="line-num-mark">{roleLabel('b2', words)}</span> {newBaseLine(words)}
+            <span className="line-num-mark">{roleLabel('b2', words)}</span> <Prose text={newBaseLine(words)} />
           </span>
         ) : null}
         {layout.upstream ? (
           <span className="hunks-legend">
-            <span className="line-added line-upstream legend-sample">{SIGN.added}</span> {upstreamLine(words)}
+            <span className="line-added line-upstream legend-sample">{SIGN.added}</span> <Prose text={upstreamLine(words)} />
           </span>
         ) : null}
         {long ? <LongToggle open={open} lines={count} onToggle={() => setOpen(!open)} /> : null}
@@ -372,75 +372,3 @@ export const Hunks = memo(function Hunks({ pr, four, paths, delta, words, openin
 }, sameHunksProps)
 
 const ignore = (): void => {}
-
-function regionCount(region: Region): number {
-  return region.kind === 'lines' ? region.lines.length : 0
-}
-
-/// One side's text in a conflict, numbered in the file at `at`; its lines
-/// are left out while `folded`.
-function regionColumn(region: Region, at: CommitRole, folded: boolean, pr: PullRef, four: Four, paths: RowPaths, words: Words): ReactNode {
-  const note = regionText(region)
-  if (region.kind !== 'lines' || note !== null) {
-    return (
-      <div className="hunks">
-        <div className="hunks-head">{commitHead(at, pr, four, paths, words)}</div>
-        <div className="delta-note dim">{note}</div>
-      </div>
-    )
-  }
-
-  const digits = Math.max(2, String(region.start + region.lines.length - 1).length)
-  return (
-    <div className="hunks" style={numberWidth(digits)}>
-      <div className="hunks-head">{commitHead(at, pr, four, paths, words)}</div>
-      {folded ? null : (
-        <div className="hunks-lines">
-          {region.lines.map((text, index) => (
-            <div key={index} className="hunk-line line-context">
-              <span className="line-num">{region.start + index}</span>
-              <span className="line-sign">{SIGN.context}</span>
-              {lineText(text, false)}
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  )
-}
-
-/// A conflict's text before the rebase, V1's numbered in H1, beside its text
-/// after, V2's numbered in H2, under `title`. The two columns are one block:
-/// folded together when their lines together are more than `LONG_LINES`.
-export interface RegionPairProps {
-  readonly pr: PullRef
-  readonly four: Four
-  readonly paths: RowPaths
-  readonly v1: Region
-  readonly v2: Region
-  readonly title: string
-  readonly words: Words
-}
-
-export const RegionPair = memo(function RegionPair({ pr, four, paths, v1, v2, title, words }: RegionPairProps): ReactNode {
-  const [open, setOpen] = useState(false)
-  const count = regionCount(v1) + regionCount(v2)
-  const long = count > LONG_LINES
-  const folded = long && !open
-  return (
-    <>
-      <div className="conflict-part-head">
-        <h5 className="conflict-part-title">{title}</h5>
-        {long ? <LongToggle open={open} lines={count} onToggle={() => setOpen(!open)} /> : null}
-      </div>
-      <div className="conflict-sides">
-        <div className="conflict-side" data-side="v1">
-          {regionColumn(v1, 'h1', folded, pr, four, paths, words)}
-        </div>
-        <div className="conflict-side" data-side="v2">
-          {regionColumn(v2, 'h2', folded, pr, four, paths, words)}
-        </div>
-      </div>
-    </>
-  )
-})

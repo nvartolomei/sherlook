@@ -30,6 +30,7 @@ import type { RowChoices } from './components/rows.ts'
 import {
   FOCUS_PENDING,
   WHOLE,
+  wholeWords,
   checkFound,
   conflictTitle,
   pairingText,
@@ -38,6 +39,7 @@ import {
 } from './components/text.ts'
 import { createSession, MAX_BLOB_BYTES, pullRequestUrl } from './index.ts'
 import type { ComparisonView, PullView, Session, View, ViewName } from './types.ts'
+import { Prose } from './components/Prose.tsx'
 
 const handed = vi.hoisted(() => ({ section: null as ReactElement<ComparisonSectionProps> | null }))
 
@@ -598,29 +600,23 @@ describe('the three views', () => {
     }
   })
 
-  it('ask GitHub for nothing of the side a view does not show: no metadata of its commit, no tree at it', async () => {
-    // No commit of the two pushes pairs, so no check asks for anything either.
+  it("compares the interdiff under every view, also unasked and with no check to do it, as its rows mark the files with changes in it; the view shown keeps its own four commits", async () => {
+    // No commit of the two pushes pairs, so no check compares anything.
     const unpaired = { heads: [P3, H2] }
     const address = `${link({ commit: H2, base: P3 })}&only=${H2}&onlyold=${P3}`
     const asked = async (search: string) => {
       const page = open(search, unpaired)
       const view = await page.until(checked)
       expect(linesOf(view).checks.map((check) => check.state), search).toEqual(['none', 'none', 'none', 'none'])
-      const named = (commit: CommitSha) =>
-        page.fake.requests.some((request) => request.endpoint === 'trees' && (request.body ?? '').includes(`${commit}:`))
-      return {
-        four: Object.values(readyOf(view).commits),
-        oldCommit: page.fake.requests.some((request) => request.url.includes(`/compare/${P2}...${P3}`)),
-        treesOfOld: [M0, P2, P3].some(named),
-        treesOfNew: [M1, H2].some(named),
-      }
+      const interdiff = pairOf(await page.until(ended('interdiff'))).views.interdiff
+      return { four: Object.values(readyOf(view).commits), interdiff: interdiff?.four && Object.values(interdiff.four) }
     }
-    expect(await asked(address)).toEqual({ four: [P2, P3, M1, H2], oldCommit: true, treesOfOld: true, treesOfNew: true })
-    expect(await asked(`${address}&view=new`)).toEqual({ four: [M1, M1, M1, H2], oldCommit: false, treesOfOld: false, treesOfNew: true })
-    expect(await asked(`${address}&view=old`)).toEqual({ four: [P2, P2, P2, P3], oldCommit: true, treesOfOld: true, treesOfNew: false })
+    expect(await asked(address)).toEqual({ four: [P2, P3, M1, H2], interdiff: [P2, P3, M1, H2] })
+    expect(await asked(`${address}&view=new`)).toEqual({ four: [M1, M1, M1, H2], interdiff: [P2, P3, M1, H2] })
+    expect(await asked(`${address}&view=old`)).toEqual({ four: [P2, P2, P2, P3], interdiff: [P2, P3, M1, H2] })
     const pushes = link({ commit: H2, base: P3 })
-    expect(await asked(`${pushes}&view=new`)).toMatchObject({ four: [M1, M1, M1, H2], treesOfOld: false, treesOfNew: true })
-    expect(await asked(`${pushes}&view=old`)).toMatchObject({ four: [M0, M0, M0, P3], treesOfOld: true, treesOfNew: false })
+    expect((await asked(`${pushes}&view=new`)).four).toEqual([M1, M1, M1, H2])
+    expect((await asked(`${pushes}&view=old`)).four).toEqual([M0, M0, M0, P3])
   })
 })
 
@@ -635,7 +631,7 @@ interface Choice {
 
 /// The buttons of the view switch in a drawn page, in order.
 function switchOf(markup: string): Choice[] {
-  const buttons = markup.matchAll(/<button type="button" class="view-choice" aria-pressed="(true|false)"( disabled="")? title="[^"]*">([^<]*)<\/button>/g)
+  const buttons = markup.matchAll(/<button type="button" class="view-choice" aria-pressed="(true|false)"( disabled="")? title="[^"]*">([^<]*)(?:<span class="interdiff-mark"[^>]*><\/span>)?<\/button>/g)
   return [...buttons].map(([, pressed, disabled, text]) => ({ text, pressed: pressed === 'true', disabled: disabled !== undefined }))
 }
 
@@ -663,7 +659,7 @@ function sectionOf(page: Page): ReactNode {
 function pressView(page: Page, view: ViewName): void {
   const [group] = elementsOf(sectionOf(page)).filter((element) => (element.type as { name?: string }).name === 'ViewSwitch')
   const buttons = elementsOf(treeOf(group.type, group.props)).filter((element) => element.type === 'button')
-  const button = buttons.find((candidate) => candidate.props.children === view)
+  const button = buttons.find((candidate) => [candidate.props.children].flat()[0] === view)
   if (button === undefined || (button.props as { disabled?: boolean }).disabled) throw new Error(`"${view}" cannot be pressed`)
   button.props.onClick?.({})
 }
@@ -974,6 +970,9 @@ function articlesOf(markup: string): string[] {
   return [...markup.matchAll(/<article class="file-row[^"]*" data-status="[^"]*">[\s\S]*?<\/article>/g)].map(([article]) => article)
 }
 
+/// A sentence of `text.ts` as the page draws it, its branch names set apart.
+const said = (text: string): string => renderToStaticMarkup(createElement(Prose, { text }))
+
 const pathOfArticle = (article: string) => /<a class="file-path[^"]*"[^>]*>([^<]*)<\/a>/.exec(article)?.[1]
 
 describe('one file in three views', () => {
@@ -1012,7 +1011,7 @@ describe('one file in three views', () => {
     }
   })
 
-  it('compares nothing for a view nobody asked for; a view asked for is compared once, and is what a press on the title line then shows, with no request', async () => {
+  it('compares nothing for a view nobody asked for but the interdiff; a view asked for is compared once, and is what a press on the title line then shows, with no request', async () => {
     for (const shown of VIEWS) {
       for (const other of VIEWS.filter((view) => view !== shown)) {
         const page = open(`${pair}&view=${shown}`, threeViews)
@@ -1020,7 +1019,7 @@ describe('one file in three views', () => {
         // The one line's check is the interdiff of its two commits: the whole pushes here.
         const unasked = VIEWS.filter((view) => view !== shown && view !== 'interdiff')
         for (const view of unasked) expect(times(page, view), `${shown}: ${view} unasked`).toBe(0)
-        expect(pairOf(page.session.getView()).views[other], `${shown}: ${other} unasked`).toBeNull()
+        if (other !== 'interdiff') expect(pairOf(page.session.getView()).views[other], `${shown}: ${other} unasked`).toBeNull()
         const writes = page.navigation.writes.length
         page.session.loadView(other)
         if (unasked.includes(other)) expect(pairOf(page.session.getView()).views[other]?.result.state, `${shown}: ${other} just asked`).not.toBe('ready')
@@ -1089,7 +1088,7 @@ describe('one file in three views', () => {
       choose(page)
       const after = pairOf(await page.rest())
       expect(after.sides, choice).not.toBe(before.sides)
-      for (const view of VIEWS) if (view !== after.view.shown) expect(after.views[view], `${choice}: ${view}`).toBeNull()
+      for (const view of VIEWS) if (view !== after.view.shown && view !== 'interdiff') expect(after.views[view], `${choice}: ${view}`).toBeNull()
     }
   })
 })
@@ -1531,7 +1530,7 @@ describe('a file the target branch moved', () => {
     const markup = draw(page)
     expect(markup).not.toContain('Pure rebase')
     expect(markup).toContain('data-status="conflict"')
-    expect(markup).toContain(escaped(conflictTitle(row.conflicts[0], WHOLE)))
+    expect(markup).toContain(said(conflictTitle(row.conflicts[0], wholeWords('main'))))
     // The target branch's change is numbered in the old base's file and in the new base's, each at its own path.
     const lines = renderToStaticMarkup(
       createElement(ConflictLines, { pr: PR, four: comparison.commits, paths: row.paths, item: row.conflicts[0], words: WHOLE }),
@@ -1557,7 +1556,7 @@ describe('a file the target branch moved', () => {
     const comparison = readyOf(await page.rest())
     expect(comparison.commits).toMatchObject({ b1: M0, b2: wide })
     expect(comparison.upstreamRenamesFollowed).toBe(false)
-    expect(occurrences(draw(page), escaped(renamesNotFollowedText(comparison, WHOLE)!))).toBe(1)
+    expect(occurrences(draw(page), said(renamesNotFollowedText(comparison, wholeWords('main'))!))).toBe(1)
   })
 })
 

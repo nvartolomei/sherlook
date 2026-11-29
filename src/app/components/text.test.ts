@@ -563,29 +563,25 @@ describe('conflicts', () => {
         for (const sentence of sentences) {
           expectSentence(sentence)
           expect(sentence, `${resolution} ${v2.kind}`).not.toMatch(/'s lines|\blines (are|of)\b|keeps .* lines|takes .* lines/)
-          if (v2.kind === 'absent') expect(sentence, resolution).toContain('with no file')
+          if (v2.kind === 'absent') expect(sentence, resolution).toContain('deleting the file')
         }
       }
       // The whole file is the conflict: also with text on the new side the sentence is about the file.
       expect(text.resolutionText(fileItem(resolution, A, U, N), WHOLE)).not.toMatch(/\blines\b/)
     }
-    expect(text.resolutionText(resolved('other', ABSENT), WHOLE)).toBe('Resolved with no file: neither change is applied')
-    expect(text.resolutionText(fileItem('other', A, U, ABSENT), WHOLE)).toBe('Resolved with no file: neither change is applied')
+    expect(text.resolutionText(resolved('other', ABSENT), WHOLE)).toBe('Resolved by deleting the file and dropping both changes')
+    expect(text.resolutionText(fileItem('other', A, U, ABSENT), WHOLE)).toBe('Resolved by deleting the file and dropping both changes')
     expect(text.resolutionText(fileItem('kept-v1', ABSENT, U, ABSENT), WHOLE)).toBe(
-      'Resolved with no file, like the old push: the change made by the target branch is not applied',
+      'Resolved by deleting the file, as the old push did, and dropping changes from the target branch',
     )
     expect(text.resolutionText(fileItem('took-upstream', A, ABSENT, ABSENT), WHOLE)).toBe(
-      "Resolved with no file, like the target branch: the old push's change is not applied",
+      "Resolved by deleting the file, as the target branch did, and dropping the old push's changes",
     )
-    expect(text.resolutionText(fileItem('kept-v1', A, U, A), WHOLE)).toBe(
-      "Resolved by keeping the old push's file: the change made by the target branch is not applied",
-    )
-    expect(text.resolutionText(fileItem('took-upstream', A, U, U), WHOLE)).toBe(
-      "Resolved by taking the target branch's file: the old push's change is not applied",
-    )
-    expect(text.resolutionText(fileItem('other', A, U, N), WHOLE)).toBe("Resolved with a file of its own: neither the old push's nor the target branch's")
+    expect(text.resolutionText(fileItem('kept-v1', A, U, A), WHOLE)).toBe("Resolved by keeping the old push's file and dropping changes from the target branch")
+    expect(text.resolutionText(fileItem('took-upstream', A, U, U), WHOLE)).toBe("Resolved by taking the target branch's file and dropping the old push's changes")
+    expect(text.resolutionText(fileItem('other', A, U, N), WHOLE)).toBe('Resolved by hand')
     expect(text.resolutionText(resolved('other', { kind: 'binary' }), WHOLE)).toBe('Resolved with a binary file: it has no lines to compare')
-    expect(text.resolutionText(resolved('other', A), WHOLE)).toMatch(/^Resolved by keeping the old push's lines and deleting lines next to them/)
+    expect(text.resolutionText(resolved('other', A), WHOLE)).toMatch(/^Resolved by keeping the old push's lines, deleting lines next to them and dropping changes from/)
   })
 
   it('heads the full diff of a file with the tags its lines really carry: each one for up to three conflicts, the first and last for more', () => {
@@ -857,12 +853,9 @@ function sideSentences(words: Words): readonly string[] {
     text.resolutionText({ ...fileConflict, v2: { kind: 'absent' }, resolution: 'took-upstream' }, words),
     text.resolutionText({ ...fileConflict, v2: { kind: 'absent' }, resolution: 'other' }, words),
     text.conflictRowSame(words),
-    text.conflictPartTitle('sides', words),
     text.conflictPartTitle('upstream', words),
     text.conflictPartTitle('v1', words),
     text.conflictPartTitle('v2', words),
-    text.bothChangesText(false, words),
-    text.bothChangesText(true, words),
     text.conflictsMean(words),
     text.newBaseLine(words),
     text.upstreamLine(words),
@@ -991,14 +984,7 @@ describe('unions', () => {
   }
   const resolution = (r: ConflictItem['resolution'], words: Words): string =>
     text.resolutionText(linesConflict({ kind: 'lines', start: 1, lines: ['o\n'] }, r), words)
-  // `lines` stands for a region of no lines: one with lines has no words, the page draws them.
-  const REGIONS: Record<Region['kind'], Region> = {
-    lines: { kind: 'lines', start: 3, lines: [] },
-    absent: { kind: 'absent' },
-    binary: { kind: 'binary' },
-    submodule: { kind: 'submodule', commit: oid('e') },
-  }
-  const PARTS: Record<ConflictPart, true> = { sides: true, upstream: true, v1: true, v2: true }
+  const PARTS: Record<ConflictPart, true> = { upstream: true, v1: true, v2: true }
   const KINDS: Record<HeadRow['kind'], true> = { created: true, push: true, 'force-push': true, merge: true, inferred: true }
   const NOTES: Record<HistoryNote, true> = { 'older-pushes-not-loaded': true, 'pushes-may-be-folded': true }
   const push = (before: CommitSha | null, after: CommitSha | null): Separator => ({ kind: 'base-force-pushed', at: 0, actor: null, before, after })
@@ -1016,7 +1002,6 @@ describe('unions', () => {
     fallbacks: (words) => keys(FALLBACKS).map((from) => text.fallbackTitle(from, words)),
     'file-conflict titles': (words) => actions.flatMap((v1) => actions.map((upstream) => text.conflictTitle(fileConflict(v1, upstream), words))),
     resolutions: (words) => keys(RESOLUTIONS).map((r) => resolution(r, words)),
-    regions: () => Object.values(REGIONS).map(text.regionText),
     'conflict-panel parts': (words) => keys(PARTS).map((part) => text.conflictPartTitle(part, words)),
     'history row kinds': () => keys(KINDS).map(text.rowKindText),
     'history notes': () => keys(NOTES).map(text.noteText),
@@ -1037,8 +1022,6 @@ describe('unions', () => {
     expect(text.labelText(LABELS.renamed, WHOLE)).toContain(HOSTILE)
     expect(text.labelText(MOVED_FROM_BASE, WHOLE)).toContain('first.txt')
     expect(text.separatorText(changed(HOSTILE, true))).toContain(HOSTILE)
-    expect(text.regionText({ kind: 'lines', start: 3, lines: ['a\n'] })).toBeNull()
-    expect(text.regionText(REGIONS.lines)).toMatch(/no lines/)
     expect(text.fallbackTitle('b2', WHOLE)).toMatch(/^not compared/)
     expect(text.separatorText(push(null, sha('b')))).not.toMatch(/\bfrom\b/)
     expect(text.separatorText(push(null, null))).not.toMatch(/\b(from|to)\b/)

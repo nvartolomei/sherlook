@@ -12,7 +12,9 @@ import { CLOSED, isSideLabel } from './rows.ts'
 import type { DiffPart, Opened } from './rows.ts'
 import {
   COMMENT_ON_GITHUB,
+  IN_INTERDIFF,
   LOAD_ANYWAY,
+  MARKS_IN_INTERDIFF,
   conflictRowDelta,
   conflictRowSame,
   fallbackTitle,
@@ -26,6 +28,7 @@ import {
   viewText,
   viewTitle,
 } from './text.ts'
+import { Prose } from './Prose.tsx'
 
 /// Lines added and removed, as "+3 -2". The two numbers stay on one line.
 export function LineCounts({ added, removed }: { added: number; removed: number }): ReactNode {
@@ -75,6 +78,15 @@ function useSteady<Args extends unknown[]>(call: (...args: Args) => void): (...a
   return useCallback((...args: Args) => latest.current(...args), [])
 }
 
+/// The corner that marks a file with changes in the interdiff where another
+/// view is drawn, and the interdiff button on the files title line while
+/// some file has them. It sits in the top left corner of the nearest
+/// positioned box.
+export function InterdiffMark({ button = false }: { button?: boolean }): ReactNode {
+  const said = button ? MARKS_IN_INTERDIFF : IN_INTERDIFF
+  return <span className="interdiff-mark" role="img" aria-label={said} title={said} />
+}
+
 /// The choice of the diff one file shows, at the end of its header line:
 /// the title line's three views, in its order, drawn quieter. One that
 /// cannot be chosen is disabled.
@@ -90,12 +102,16 @@ export interface RowSwitchProps {
   readonly words: Words
   /// The side labels of the file's interdiff row, drawn before the buttons.
   readonly labels?: readonly RowLabel[]
+  /// True when the file has changes in the interdiff and another view is
+  /// drawn: the header then carries `InterdiffMark`.
+  readonly marked?: boolean
   readonly onFlip: (view: ViewName) => void
 }
 
-export function RowSwitch({ shown, waiting, available, own = false, words, labels = [], onFlip }: RowSwitchProps): ReactNode {
+export function RowSwitch({ shown, waiting, available, own = false, words, labels = [], marked = false, onFlip }: RowSwitchProps): ReactNode {
   return (
     <>
+      {marked ? <InterdiffMark /> : null}
       {labels.filter(isSideLabel).map((label, index) => (
         <span key={index} className="row-label">
           {labelText(label, words)}
@@ -165,7 +181,7 @@ function rowBody({ pr, four, row, words, onLoadLarge, opening }: FileRowProps): 
       return (
         <>
           <p className="not-compared-reason">
-            {notComparedText(reason, words)}
+            <Prose text={notComparedText(reason, words)} />
             {reason.kind === 'too-large' ? (
               <button
                 type="button"
@@ -178,7 +194,9 @@ function rowBody({ pr, four, row, words, onLoadLarge, opening }: FileRowProps): 
           </p>
           {row.fallbacks.map((fallback, index) => (
             <div key={index} className="fallback" data-from={fallback.from}>
-              <h4 className="row-part-title">{fallbackTitle(fallback.from, words)}</h4>
+              <h4 className="row-part-title">
+                <Prose text={fallbackTitle(fallback.from, words)} />
+              </h4>
               <Hunks
                 pr={pr}
                 four={four}

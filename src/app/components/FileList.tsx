@@ -4,7 +4,7 @@ import type { Comparison, ObjectId, Row, RowLabel } from '../../core/types.ts'
 import type { PullRef } from '../../github/types.ts'
 import type { OtherView, PartialRows, ViewName } from '../types.ts'
 import { RetryButton } from './FailureNotice.tsx'
-import { FileRow, LineCounts, RowNote, RowSwitch, UnloadedRow } from './FileRow.tsx'
+import { FileRow, InterdiffMark, LineCounts, RowNote, RowSwitch, UnloadedRow } from './FileRow.tsx'
 import { unreachable, viewWords } from './format.ts'
 import type { Words } from './format.ts'
 import type { Four } from './Hunks.tsx'
@@ -31,6 +31,7 @@ import {
   upstreamShareText,
   verdictText,
 } from './text.ts'
+import { Prose } from './Prose.tsx'
 
 /// How the rows of the list can be drawn in other views than the list's own.
 export interface RowViews {
@@ -134,6 +135,11 @@ function drawingOf(entry: Entry, view: ViewName, lists: Lists, rowViews: RowView
   if (found.kind !== 'found' || found.entry.row === null) return { kind: 'note', found }
   const result = rowViews.views[view]?.result
   return { kind: 'row', row: found.entry.row, four: result?.state === 'ready' ? result.comparison.commits : four }
+}
+
+/// Whether the file's interdiff row is there and is not identical.
+function inInterdiff(interdiff: Drawing): boolean {
+  return interdiff.kind === 'row' && interdiff.row.status !== 'identical'
 }
 
 /// The view whose list a row set to `view` waits for: `view`'s own, or the interdiff's.
@@ -246,9 +252,11 @@ function ListRow(props: {
   shown: Shown
   /// The labels of the file's interdiff row, once it is there.
   labels: readonly RowLabel[]
+  /// Whether the file has changes in the interdiff.
+  changes: boolean
   onLoadLarge: (oids: readonly ObjectId[]) => void
 }): ReactNode {
-  const { entry, pr, rowViews, labels, onLoadLarge } = props
+  const { entry, pr, rowViews, labels, changes, onLoadLarge } = props
   const { planned, row } = entry
   const { view, set, drawing } = props.shown
   // A row without its result is not yet known well enough to be found in another view.
@@ -260,6 +268,7 @@ function ListRow(props: {
       own={set !== rowViews.view}
       words={rowViews.sides}
       labels={labels}
+      marked={changes && view !== 'interdiff'}
       onFlip={(name) => rowViews.onFlip(entry, name, view)}
     />
   )
@@ -349,18 +358,30 @@ function Summary(props: { comparison: Comparison; unchanged: ReactNode; words: W
         {summary.added === 0 && summary.removed === 0 ? null : (
           <span className="files-lines">
             <LineCounts added={summary.added} removed={summary.removed} />
-            {share === null ? null : <span className="dim">{share}</span>}
+            {share === null ? null : (
+              <span className="dim">
+                <Prose text={share} />
+              </span>
+            )}
           </span>
         )}
         {same === undefined ? null : <UnchangedFiles title={same.text}>{unchanged}</UnchangedFiles>}
       </div>
-      {renames === null ? null : <p className="result-renames">{renames}</p>}
+      {renames === null ? null : (
+        <p className="result-renames">
+          <Prose text={renames} />
+        </p>
+      )}
       {verdict === null ? null : (
         <p className="result-verdict" data-verdict={summary.verdict}>
           {verdict}
         </p>
       )}
-      {summary.counts.conflict === 0 ? null : <p className="conflicts-mean dim">{conflictsMean(words)}</p>}
+      {summary.counts.conflict === 0 ? null : (
+        <p className="conflicts-mean dim">
+          <Prose text={conflictsMean(words)} />
+        </p>
+      )}
     </div>
   )
 }
@@ -380,13 +401,23 @@ export const FileList = memo(function FileList(props: FileListProps): ReactNode 
   const pickable = entries.filter((entry) => !unchanged(entry) || entry.planned.key === selected)
   const folded = entries.filter((entry) => unchanged(entry) && entry.planned.key !== selected)
   const shown = selected === null ? pickable : pickable.filter(({ planned }) => planned.key === selected)
+  const interdiffOf = (entry: Entry) => drawingOf(entry, 'interdiff', lists, rowViews, four)
   const drawRow = (entry: Entry) => {
     const shown = shownOf(entry, lists, rowViews, four)
-    const interdiff = drawingOf(entry, 'interdiff', lists, rowViews, four)
+    const interdiff = interdiffOf(entry)
     const labels = interdiff.kind === 'row' ? interdiff.row.labels : []
     return (
       <RowSlot key={entry.planned.key} settled={shown.view === shown.set}>
-        <ListRow entry={entry} pr={pr} unloaded={unloaded} rowViews={rowViews} shown={shown} labels={labels} onLoadLarge={onLoadLarge} />
+        <ListRow
+          entry={entry}
+          pr={pr}
+          unloaded={unloaded}
+          rowViews={rowViews}
+          shown={shown}
+          labels={labels}
+          changes={inInterdiff(interdiff)}
+          onLoadLarge={onLoadLarge}
+        />
       </RowSlot>
     )
   }
@@ -424,6 +455,7 @@ export const FileList = memo(function FileList(props: FileListProps): ReactNode 
             >
               <span className="file-entry-path">{entry.planned.path}</span>
               {pickerStat(entry.row, unloaded)}
+              {rowViews.view !== 'interdiff' && inInterdiff(interdiffOf(entry)) ? <InterdiffMark /> : null}
             </button>
           ))}
         </div>

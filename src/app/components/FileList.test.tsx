@@ -461,3 +461,35 @@ describe('the default and the pick', () => {
     expect(articles(markup)).toHaveLength(OLD.length)
   })
 })
+
+describe('the interdiff mark', () => {
+  const MARK = 'class="interdiff-mark"'
+  const markedRows = (markup: string) => articles(markup).filter((article) => article.includes(MARK)).map((article) => /<a class="file-path[^"]*"[^>]*>([^<]*)<\/a>/.exec(article)?.[1])
+  const markedEntries = (markup: string) =>
+    [...markup.matchAll(/<button type="button" class="file-entry[^"]*"[^>]*><span class="file-entry-path">([^<]*)<\/span>([\s\S]*?)<\/button>/g)]
+      .filter(([, , rest]) => rest.includes(MARK))
+      .map(([, path]) => path)
+  const markedButton = (markup: string) => /class="view-choice"[^>]*>interdiff<span class="interdiff-mark"/.test(markup)
+
+  it('marks every file that is not identical in the interdiff, on its row and in the picker, and the interdiff button, wherever another view is drawn; an unchanged file marked, or a mark in the interdiff, falsifies it', () => {
+    for (const [view, files] of [['new', ['c.ts', 'kept.ts', 'only-new.ts']], ['old', ['b.ts', 'kept.ts']]] as const) {
+      const markup = draw(comparison(view, ALL_READY), choices(view))
+      expect(markedRows(markup), view).toEqual(files)
+      expect(markedEntries(markup), view).toEqual(files)
+      expect(markedButton(markup), view).toBe(true)
+    }
+    const plain = draw(comparison('interdiff', ALL_READY), choices('interdiff'))
+    expect([markedRows(plain), markedEntries(plain), markedButton(plain)]).toEqual([[], [], false])
+    // A row flipped away from the interdiff is marked, and nothing else.
+    const flipped = draw(comparison('interdiff', ALL_READY), choices('interdiff', { 'kept.ts': 'new' }))
+    expect([markedRows(flipped), markedEntries(flipped), markedButton(flipped)]).toEqual([['kept.ts'], [], false])
+  })
+
+  it('marks nothing until the interdiff is there, and nothing when it is identical throughout', () => {
+    const waiting = draw(comparison('new', { old: ready('old') }), choices('new'))
+    expect([markedRows(waiting), markedEntries(waiting), markedButton(waiting)]).toEqual([[], [], false])
+    const same: OtherView = { four: FOUR, result: { state: 'ready', comparison: comparisonOf(INTERDIFF.map((row) => rowAt(rowOf('identical', row.path), row.paths)), FOUR) }, full: {} }
+    const pure = draw(comparison('new', { interdiff: same, old: ready('old') }), choices('new'))
+    expect([markedRows(pure), markedEntries(pure), markedButton(pure)]).toEqual([[], [], false])
+  })
+})

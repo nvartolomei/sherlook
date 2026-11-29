@@ -546,8 +546,10 @@ describe('views asked for by a file of the list', () => {
     expect(namedPair(interdiff).wanted[0].compared?.entry?.state).toBe('done')
     expect(settle(interdiff, STACK).made).toEqual([])
 
+    // The interdiff, wanted under every view, is the line's check.
+    const check = namedPair(interdiff).lines?.checks[0]?.need?.key
     const old = ask(state, 'old')
-    expect(extraNeeds(resolve(old)).map(slotId).slice(0, 2)).toEqual([ofOld, `comparison example/repo@${B1},${B1},${B1},${O1}`])
+    expect(extraNeeds(resolve(old)).filter((need) => need.key !== check).map(slotId).slice(0, 2)).toEqual([ofOld, `comparison example/repo@${B1},${B1},${B1},${O1}`])
     expect(ownNeeds(old)).not.toContain(ofOld)
   })
 })

@@ -9,7 +9,6 @@ import type { SideName } from './format.ts'
 import { LineFold } from './LineFold.tsx'
 import { Spinner } from './Spinner.tsx'
 import {
-  BRANCH_MEANS,
   MARKS,
   NEW,
   NONE,
@@ -34,6 +33,7 @@ import {
   unnamedText,
   versionText,
 } from './text.ts'
+import { Prose } from './Prose.tsx'
 
 /// The pushes section: the pull request's heads in time order and the base
 /// events between them, the two being compared and what is known of each,
@@ -336,15 +336,7 @@ const Versions = memo(function Versions(props: {
         </div>
       </div>
       <p className="section-note">
-        {methodText(props.branch).map((part) =>
-          typeof part === 'string' ? (
-            part
-          ) : (
-            <code key="branch" className="branch" title={BRANCH_MEANS}>
-              {part.branch}
-            </code>
-          ),
-        )}
+        <Prose text={methodText(props.branch)} />
       </p>
     </>
   )

@@ -6,6 +6,7 @@ import type { ComparisonView, FocusView, ResultView, ViewName } from '../types.t
 import { CommitList } from './CommitList.tsx'
 import { FailureNotice, RetryButton } from './FailureNotice.tsx'
 import { FileList } from './FileList.tsx'
+import { InterdiffMark } from './FileRow.tsx'
 import type { RowViews } from './FileList.tsx'
 import { unreachable, viewWords } from './format.ts'
 import type { Words } from './format.ts'
@@ -21,7 +22,7 @@ import {
   ROOM_LEFT_BLANK,
   VIEWS,
   VIEW_CHOICE,
-  WHOLE,
+  wholeWords,
   filesMean,
   focusMethod,
   focusTitle,
@@ -41,6 +42,9 @@ type Named = Extract<ComparisonView, { kind: 'named' }>
 export interface ComparisonSectionProps {
   readonly pr: PullRef
   readonly comparison: Named
+  /// The branch the pull request merges into, as GitHub names it: the
+  /// sentences about the target branch name it.
+  readonly branch?: string
   /// Compares one line of the commit list alone; null compares the whole versions again.
   readonly onSelectCommit: (index: number | null) => void
   /// Chooses which diff the files show.
@@ -181,8 +185,10 @@ function Result(props: {
 /// The choice among the diffs of the same files, on the title line of the
 /// files. All of them stand there always, in one order: one that cannot be
 /// chosen is disabled, so the line keeps its shape from commit to commit.
-function ViewSwitch(props: { view: Named['view']; words: Words; onSelectView: (view: ViewName) => void }): ReactNode {
-  const { view, words, onSelectView } = props
+/// While another view is shown and the interdiff has changes, its button
+/// carries the corner of the files that have them.
+function ViewSwitch(props: { view: Named['view']; words: Words; marked: boolean; onSelectView: (view: ViewName) => void }): ReactNode {
+  const { view, words, marked, onSelectView } = props
   return (
     <div className="view-switch" role="group" aria-label={VIEW_CHOICE}>
       {VIEWS.map((name) => (
@@ -196,6 +202,7 @@ function ViewSwitch(props: { view: Named['view']; words: Words; onSelectView: (v
           onClick={() => onSelectView(name)}
         >
           {viewText(name)}
+          {marked && name === 'interdiff' ? <InterdiffMark button /> : null}
         </button>
       ))}
     </div>
@@ -314,6 +321,7 @@ export const ComparisonSection = memo(function ComparisonSection(props: Comparis
 export function ComparisonSectionBody({
   pr,
   comparison,
+  branch,
   onSelectCommit,
   onSelectView,
   onLoadView,
@@ -328,7 +336,9 @@ export function ComparisonSectionBody({
   setStored,
 }: ComparisonSectionProps & StoredChoices): ReactNode {
   const { result, four, focus, view } = comparison
-  const sides = focus === null ? WHOLE : FOCUSED
+  const sides = focus === null ? wholeWords(branch ?? null) : FOCUSED
+  const interdiff = comparison.views.interdiff?.result
+  const marked = view.shown !== 'interdiff' && interdiff?.state === 'ready' && interdiff.comparison.summary.verdict !== 'equal'
   const rows = rowViewsOf(comparison, sides, stored, { setStored, onLoadView, onLoadRowInFull, onRetry })
   const onDefault = (name: ViewName): void => {
     setStored(withDefault(comparison, rows.choices, name, onLoadView))
@@ -355,7 +365,7 @@ export function ComparisonSectionBody({
       <section id="files" className="section files" data-result={result.state}>
         <div className="files-head">
           <h2>{FILES_TITLE}</h2>
-          <ViewSwitch view={view} words={sides} onSelectView={onDefault} />
+          <ViewSwitch view={view} words={sides} marked={marked} onSelectView={onDefault} />
         </div>
         {focus === null ? (
           <p className="section-note">{filesMean(view.shown)}</p>

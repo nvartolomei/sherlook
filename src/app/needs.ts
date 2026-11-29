@@ -221,7 +221,8 @@ export type PairResolution =
       readonly sides: string
       /// The views of those sides, besides the one shown, that a file of
       /// the list asked for and that are available, in the order of
-      /// `ViewChoice.available`. Each is read as `compared` is.
+      /// `ViewChoice.available`; the interdiff always, as its rows mark the
+      /// files with changes in it. Each is read as `compared` is.
       readonly wanted: readonly WantedView[]
       /// The rows asked for in full of the view shown, then of each view of
       /// `wanted`, each view's in the order they were asked for.
@@ -543,7 +544,7 @@ function resolvePair(
   const sides = JSON.stringify([pullKey(pr), selection.new.sha, oldHead, paramKey(only), paramKey(onlyOld)])
   const asked = state.asked?.sides === sides ? state.asked : null
   const wanted = chosen.view.available
-    .filter((view) => view !== chosen.view.shown && (asked?.views ?? NOT_ASKED).has(view))
+    .filter((view) => view !== chosen.view.shown && (view === 'interdiff' || (asked?.views ?? NOT_ASKED).has(view)))
     .map((view) => ({ view, compared: viewed(state, deps, repo, view, chosen.sides) }))
   const shownView = { view: chosen.view.shown, compared: chosen.compared }
   const full = [shownView, ...wanted].flatMap(({ view, compared }) =>

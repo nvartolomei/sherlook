@@ -53,9 +53,9 @@ import type {
   ViewName,
 } from '../types.ts'
 import type { LineEnding, SideName, Words } from './format.ts'
-import { GAP, formatBytes, formatClock, octalMode, plural, roleLabel, roleSide, shortSha, unreachable } from './format.ts'
+import { GAP, branchName, formatBytes, formatClock, octalMode, plural, roleLabel, roleSide, shortSha, unreachable } from './format.ts'
 
-export { FOCUSED, WHOLE, ownDiff } from './format.ts'
+export { FOCUSED, WHOLE, ownDiff, wholeWords } from './format.ts'
 export type { SideName, Words } from './format.ts'
 
 // ---------------------------------------------------------------------------
@@ -351,14 +351,10 @@ export function versionText(view: VersionView): string {
 
 /// Under the old and new lines: how the interdiff is made, which is why the
 /// old push is worth choosing. It speaks of the whole pushes, with or without
-/// a focus. `branch` is the branch the pull request merges into; the page
-/// sets it apart (`{ branch }`) and explains it with `BRANCH_MEANS`.
-export function methodText(branch: string): readonly (string | { readonly branch: string })[] {
-  return [
-    "The interdiff rebases the old push onto the new push's base, then diffs the result with the new push. Changes that reached ",
-    { branch },
-    ' in between are left out.',
-  ]
+/// a focus. `branch` is the branch the pull request merges into, marked as
+/// a name (`branchName`) for the page to set apart.
+export function methodText(branch: string): string {
+  return `The interdiff rebases the old push onto the new push's base, then diffs the result with the new push. Changes that reached ${branchName(branch)} in between are left out.`
 }
 
 /// On a file's path, which links to the file in the pull request on GitHub.
@@ -478,6 +474,10 @@ export function viewTitle(view: ViewName, words: Words): string {
       return unreachable(view, 'another diff of the same files')
   }
 }
+
+/// What the corner on a file means, and on the interdiff button.
+export const IN_INTERDIFF = 'has changes in the interdiff'
+export const MARKS_IN_INTERDIFF = 'marks the files with changes here'
 
 /// Names a row's switch: the same choice as the title line's, for one file.
 export const ROW_VIEW_CHOICE = 'diff shown for this file'
@@ -1140,15 +1140,17 @@ function sameLines(left: Region, right: Region): boolean {
 /// file reads "with no file", like the side it follows when it follows one.
 /// A resolution that is neither side's says so, except where the new
 /// version has the old version's lines and deleted a line next to them.
+/// What it kept, and what that drops: "Resolved by keeping the old push's
+/// lines and dropping changes from dev".
 export function resolutionText(item: ConflictItem, words: Words): string {
   const old = `the old ${words.side}`
-  const thirdDropped = `the change made ${words.thirdBy} is not applied`
-  const oldDropped = `${old}'s change is not applied`
+  const thirdDropped = `dropping changes from ${words.third}`
+  const oldDropped = `dropping ${old}'s changes`
   const gone = item.v2.kind === 'absent'
   if (item.scope === 'lines' && item.v2.kind !== 'lines') {
     switch (item.v2.kind) {
       case 'absent':
-        return 'Resolved with no file: neither change is applied'
+        return 'Resolved by deleting the file and dropping both changes'
       case 'binary':
         return 'Resolved with a binary file: it has no lines to compare'
       case 'submodule':
@@ -1160,59 +1162,37 @@ export function resolutionText(item: ConflictItem, words: Words): string {
   const what = item.scope === 'file' ? 'file' : 'lines'
   switch (item.resolution) {
     case 'kept-v1':
-      return gone ? `Resolved with no file, like ${old}: ${thirdDropped}` : `Resolved by keeping ${old}'s ${what}: ${thirdDropped}`
+      return gone ? `Resolved by deleting the file, as ${old} did, and ${thirdDropped}` : `Resolved by keeping ${old}'s ${what} and ${thirdDropped}`
     case 'took-upstream':
-      return gone ? `Resolved with no file, like ${words.third}: ${oldDropped}` : `Resolved by taking ${words.third}'s ${what}: ${oldDropped}`
+      return gone ? `Resolved by deleting the file, as ${words.third} did, and ${oldDropped}` : `Resolved by taking ${words.third}'s ${what} and ${oldDropped}`
     case 'upstream-then-v1':
       return `Resolved by keeping both: ${words.third}'s ${what}, then ${old}'s`
     case 'v1-then-upstream':
       return `Resolved by keeping both: ${old}'s ${what}, then ${words.third}'s`
     case 'other':
-      if (gone) return 'Resolved with no file: neither change is applied'
+      if (gone) return 'Resolved by deleting the file and dropping both changes'
       if (item.scope === 'lines' && sameLines(item.v1, item.v2)) {
-        return `Resolved by keeping ${old}'s lines and deleting lines next to them: ${thirdDropped}`
+        return `Resolved by keeping ${old}'s lines, deleting lines next to them and ${thirdDropped}`
       }
-      return `Resolved with ${what === 'file' ? 'a file' : 'lines'} of its own: neither ${old}'s nor ${words.third}'s`
+      return 'Resolved by hand'
     default:
       return unreachable(item.resolution, 'Resolved in a way that is not known')
   }
 }
 
-/// What to print for a side of a conflict that has no lines to draw: "no
-/// file", "binary file", "submodule at <commit>", or "no lines" for an empty
-/// range. Null for a region with lines.
-export function regionText(region: Region): string | null {
-  switch (region.kind) {
-    case 'lines':
-      return region.lines.length === 0 ? 'no lines' : null
-    case 'absent':
-      return 'no file'
-    case 'binary':
-      return 'binary file'
-    case 'submodule':
-      return `submodule at ${region.commit}`
-    default:
-      return unreachable(region, 'unknown content')
-  }
-}
-
-/// The parts of a conflict panel: the old version's text beside the new
-/// version's, and the three changes.
-export type ConflictPart = 'sides' | 'upstream' | 'v1' | 'v2'
+/// The parts of a conflict panel: the change on the target branch, and each push's diff.
+export type ConflictPart = 'upstream' | 'v1' | 'v2'
 
 /// The heading of each part. The commits its number columns count in are
-/// named by the column headings under it: the old and the new side under
-/// "before and after the rebase".
+/// named by the column headings under it.
 export function conflictPartTitle(part: ConflictPart, words: Words): string {
   switch (part) {
-    case 'sides':
-      return 'before and after the rebase'
     case 'upstream':
       return `the change made ${words.thirdBy}`
     case 'v1':
-      return `the old ${words.side}'s own change`
+      return `the old ${words.side}'s diff`
     case 'v2':
-      return `the new ${words.side}'s own change, from ${words.third}'s lines`
+      return `the new ${words.side}'s diff`
     default:
       return unreachable(part, 'another view of the conflict')
   }
@@ -1383,14 +1363,10 @@ export function conflictMark(index: number): string {
   return `!${index + 1}`
 }
 
-/// The control that shows, and hides, a conflict's lines under its sentence.
+/// The control that shows, and hides, under a conflict's sentence, the
+/// change on the target branch and each push's diff there.
 export function conflictLinesText(open: boolean): string {
-  return `${open ? 'hide' : 'show'} the lines`
-}
-
-/// The control that shows, and hides, what each version changed on its own base.
-export function bothChangesText(open: boolean, words: Words): string {
-  return `${open ? 'hide' : 'show'} each ${words.side}'s own change`
+  return `${open ? 'hide' : 'show'} conflicting changes`
 }
 
 /// The marks of a file's conflicts: each one for up to three, "!1 to !7" for more.

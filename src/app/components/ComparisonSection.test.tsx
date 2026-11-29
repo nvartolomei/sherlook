@@ -476,11 +476,8 @@ describe('a focus: one commit compared alone', () => {
     const under = files.slice(files.indexOf('class="files-summary"'))
     expect(under).not.toMatch(/\b(old|new) (push|base)\b|target branch|each push/)
     expect(under).toContain(escaped(conflictsMean(FOCUSED)))
-    expect(under).toContain(`old parent ${shortSha(FOUR.b1)}`)
-    expect(under).toContain(`new parent ${shortSha(FOUR.b2)}`)
     const whole = focusedOn(null, opened)
     expect(whole).not.toMatch(/\b(old|new) (commit|parent)\b|each commit/)
-    expect(whole).toContain(`old base ${shortSha(FOUR.b1)}`)
   })
 
   it('says in the error colour why an unusable focus compares nothing, and adds no second sentence about the pushes', () => {

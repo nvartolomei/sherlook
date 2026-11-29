@@ -33,6 +33,7 @@ import {
   unnamedText,
   versionText,
 } from './text.ts'
+import { Prose } from './Prose.tsx'
 
 const noop = (): void => {}
 
@@ -521,8 +522,7 @@ describe('the old and new lines', () => {
   })
 
   it('says under them how the interdiff is made, naming the target branch, whenever the address names a pair', () => {
-    const method = methodText('main')
-    const sentence = `${escaped(String(method[0]))}<code class="branch"`
+    const sentence = renderToStaticMarkup(<Prose text={methodText('main')} />)
     for (const comparison of [pair(BC), pair({ new: { sha: C, row: 2 }, old: 'none' }, { old: { state: 'empty', at: FOUR.b2 } })]) {
       const markup = drawPair(comparison)
       expect(occurrences(markup, sentence)).toBe(1)
