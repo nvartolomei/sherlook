@@ -563,7 +563,7 @@ describe('the view switch', () => {
   /// The buttons of the switch as the markup has them, in order.
   function choices(markup: string): Choice[] {
     const head = markup.slice(markup.indexOf('<div class="files-head">'), markup.indexOf('<p class="section-note"', markup.indexOf('<div class="files-head">')))
-    const buttons = head.matchAll(/<button type="button" class="view-choice" aria-pressed="(true|false)"( disabled="")? title="([^"]*)">([^<]*)<\/button>/g)
+    const buttons = head.matchAll(/<button type="button" class="view-choice" aria-pressed="(true|false)"( disabled="")? title="([^"]*)">([^<]*)(?:<span class="interdiff-mark"[^>]*><\/span>)?<\/button>/g)
     return [...buttons].map(([, pressed, disabled, title, text]) => ({ text, pressed: pressed === 'true', disabled: disabled !== undefined, title }))
   }
 

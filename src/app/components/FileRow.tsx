@@ -78,9 +78,8 @@ function useSteady<Args extends unknown[]>(call: (...args: Args) => void): (...a
   return useCallback((...args: Args) => latest.current(...args), [])
 }
 
-/// The corner that marks a file with changes in the interdiff where another
-/// view is drawn, and the interdiff button on the files title line while
-/// some file has them. It sits in the top left corner of the nearest
+/// The corner that marks a file with changes in the interdiff, and the
+/// interdiff button on the files title line while some file has them. It sits in the top left corner of the nearest
 /// positioned box.
 export function InterdiffMark({ button = false }: { button?: boolean }): ReactNode {
   const said = button ? MARKS_IN_INTERDIFF : IN_INTERDIFF
@@ -102,8 +101,8 @@ export interface RowSwitchProps {
   readonly words: Words
   /// The side labels of the file's interdiff row, drawn before the buttons.
   readonly labels?: readonly RowLabel[]
-  /// True when the file has changes in the interdiff and another view is
-  /// drawn: the header then carries `InterdiffMark`.
+  /// True when the file has changes in the interdiff: the header then
+  /// carries `InterdiffMark`.
   readonly marked?: boolean
   readonly onFlip: (view: ViewName) => void
 }

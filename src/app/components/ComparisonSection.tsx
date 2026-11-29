@@ -185,8 +185,8 @@ function Result(props: {
 /// The choice among the diffs of the same files, on the title line of the
 /// files. All of them stand there always, in one order: one that cannot be
 /// chosen is disabled, so the line keeps its shape from commit to commit.
-/// While another view is shown and the interdiff has changes, its button
-/// carries the corner of the files that have them.
+/// While the interdiff has changes, its button carries the corner of the
+/// files that have them.
 function ViewSwitch(props: { view: Named['view']; words: Words; marked: boolean; onSelectView: (view: ViewName) => void }): ReactNode {
   const { view, words, marked, onSelectView } = props
   return (
@@ -338,7 +338,7 @@ export function ComparisonSectionBody({
   const { result, four, focus, view } = comparison
   const sides = focus === null ? wholeWords(branch ?? null) : FOCUSED
   const interdiff = comparison.views.interdiff?.result
-  const marked = view.shown !== 'interdiff' && interdiff?.state === 'ready' && interdiff.comparison.summary.verdict !== 'equal'
+  const marked = interdiff?.state === 'ready' && interdiff.comparison.summary.verdict !== 'equal'
   const rows = rowViewsOf(comparison, sides, stored, { setStored, onLoadView, onLoadRowInFull, onRetry })
   const onDefault = (name: ViewName): void => {
     setStored(withDefault(comparison, rows.choices, name, onLoadView))

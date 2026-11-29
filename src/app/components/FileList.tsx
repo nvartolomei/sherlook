@@ -268,7 +268,7 @@ function ListRow(props: {
       own={set !== rowViews.view}
       words={rowViews.sides}
       labels={labels}
-      marked={changes && view !== 'interdiff'}
+      marked={changes}
       onFlip={(name) => rowViews.onFlip(entry, name, view)}
     />
   )
@@ -455,7 +455,7 @@ export const FileList = memo(function FileList(props: FileListProps): ReactNode 
             >
               <span className="file-entry-path">{entry.planned.path}</span>
               {pickerStat(entry.row, unloaded)}
-              {rowViews.view !== 'interdiff' && inInterdiff(interdiffOf(entry)) ? <InterdiffMark /> : null}
+              {inInterdiff(interdiffOf(entry)) ? <InterdiffMark /> : null}
             </button>
           ))}
         </div>
