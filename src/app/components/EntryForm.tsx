@@ -77,7 +77,7 @@ function EntryForm(props: EntryFormProps): ReactNode {
           <a href={CLASSIC_TOKEN_URL} target="_blank" rel="noreferrer" className="ext-link">
             [classic token]
           </a>{' '}
-          with the <code>repo</code> scope; it can also write. The token stays in this browser and goes only to the
+          with the <code>repo</code> scope. The token stays in this browser and goes only to the
           GitHub API.
         </div>
       </div>
